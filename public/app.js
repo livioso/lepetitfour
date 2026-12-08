@@ -6,6 +6,7 @@
 
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
+import { TERM_THEME, tame, cellAt, mouseMods, sgrMouse, wheelSteps, wheelCodes } from './term-colors.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 
@@ -884,87 +885,6 @@ const termSlot = (who) => `<div class="term-slot" data-term="${esc(who)}"></div>
 const terms = new Map(); // who (ticket id or "chef") -> its live terminal
 let ghostty = null;
 const loadGhostty = () => (ghostty ||= import('/vendor/ghostty/ghostty-web.js').then(async (G) => { await G.init(); return G; }));
-// The kitchen's light paper, with the 16 colours darkened to read on it (any agent, any harness).
-const TERM_THEME = { background: '#FFFDF9', foreground: '#2F2A24', cursor: '#C2773A', cursorAccent: '#FFFDF9', selectionBackground: '#F6E6D6',
-  black: '#2F2A24', red: '#B8432B', green: '#3F7A31', yellow: '#9A6A0B', blue: '#3A5C93', magenta: '#8A4A8C', cyan: '#2C7A7B', white: '#8C8073',
-  brightBlack: '#6E655A', brightRed: '#D0553A', brightGreen: '#4B8B3B', brightYellow: '#B07D12', brightBlue: '#46689E', brightMagenta: '#9C5AA0', brightCyan: '#358E8F', brightWhite: '#6E655A' };
-
-// Agents pick their colours for a dark terminal or a light one. On the kitchen's
-// paper, any text colour too faint to read is darkened (WCAG 4.5:1). An agent made
-// for a dark terminal (opencode) is turned over: its greys are inverted, so its
-// darkest background is the paper, each lighter panel a step darker and warm like
-// the board's, its white text the ink and its grey text the muted grey. Colours
-// with a hue keep it: a dark one as a pale tint behind, a light one darkened to
-// read. For any agent: it only reads the colour codes.
-const PAPER = [255, 253, 249];
-const lum = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
-const XTERM = (n) => { // the 256-colour cube and greys, as RGB
-  if (n < 232) { n -= 16; const v = (k) => (k ? 55 + k * 40 : 0); return [v(Math.floor(n / 36)), v(Math.floor(n / 6) % 6), v(n % 6)]; }
-  const g = 8 + (n - 232) * 10; return [g, g, g];
-};
-const mix = (c, to, t) => c.map((v, i) => Math.round(v + (to[i] - v) * t));
-const tones = new Map();
-function readable(c) {
-  const k = c.join();
-  if (!tones.has(k)) { let o = c; for (let t = 0.1; contrast(o, PAPER) < 4.5 && t <= 1; t += 0.1) o = mix(c, [0, 0, 0], t); tones.set(k, o); }
-  return tones.get(k);
-}
-const INK = [47, 42, 36], MUTED = [140, 128, 115], PANEL = [226, 212, 192];
-const neutral = (c) => Math.max(...c) - Math.min(...c) < 28;
-const value = (c) => Math.max(...c) / 255;
-function lightBg(c) {
-  if (lum(c) >= 0.35) return c;
-  if (!neutral(c)) return mix(c, PAPER, 0.85);
-  return mix(PAPER, PANEL, Math.min(1, Math.max(0, (value(c) - 0.04) / 0.22)));
-}
-// Dark text from an agent on a dark screen is drawing, not words (an edge, a
-// shadow): it turns over with the backgrounds. Known once its first dark background shows.
-function lightFg(c, dark) {
-  if (!neutral(c)) return readable(c);
-  if (value(c) > 0.45) return readable(mix(INK, MUTED, (1 - value(c)) / 0.55));
-  return dark && value(c) < 0.3 ? lightBg(c) : readable(c);
-}
-function tameSgr(params, t) {
-  const p = params.split(';');
-  const out = [];
-  for (let i = 0; i < p.length; i++) {
-    if ((p[i] === '38' || p[i] === '48') && (p[i + 1] === '2' || p[i + 1] === '5')) {
-      const rgb = p[i + 1] === '2' ? p.slice(i + 2, i + 5).map(Number) : (Number(p[i + 2]) >= 16 ? XTERM(Number(p[i + 2])) : null);
-      if (!rgb) { out.push(...p.slice(i, i + 3)); i += 2; continue; }
-      if (p[i] === '48' && neutral(rgb) && value(rgb) < 0.1) t.dark = true;
-      const c = p[i] === '38' ? lightFg(rgb, t.dark) : lightBg(rgb);
-      if (p[i] === '48') { const k = c.join(); (t.bgs ||= new Map()).set(k, (t.bgs.get(k) || 0) + 1); }
-      out.push(p[i], '2', ...c);
-      i += p[i + 1] === '2' ? 4 : 2;
-      continue;
-    }
-    out.push(p[i]);
-  }
-  return out.join(';');
-}
-// A chunk may end inside a colour code: that piece waits for the next chunk.
-function tame(t, data) {
-  data = (t.rest || '') + data;
-  const cut = data.lastIndexOf('\x1b');
-  t.rest = '';
-  if (cut >= 0 && data.length - cut < 40 && !/^\x1b\[[0-9;:]*[@-~]/.test(data.slice(cut)) && !/^\x1b[^[]/.test(data.slice(cut))) { t.rest = data.slice(cut); data = data.slice(0, cut); }
-  const out = data.replace(/\x1b\[([0-9;]*)m/g, (m, ps) => (/(?:^|;)[34]8;/.test(ps) ? `\x1b[${tameSgr(ps, t)}m` : m));
-  matchFrame(t);
-  return out;
-}
-// The frame around the screen (its padding, the strip the cells do not fill)
-// takes the background the agent paints most, so its screen has no edge of
-// another white. An agent that paints none keeps the paper.
-function matchFrame(t) {
-  if (!t.bgs || !t.el) return;
-  let best = null, n = 0;
-  for (const [k, c] of t.bgs) if (c > n) { best = k; n = c; }
-  if (n < 20 || best === t.frame) return;
-  t.frame = best;
-  t.el.style.setProperty('--term-bg', `rgb(${best})`);
-}
-
 // A board tab in the background lets its terminals go; back in front, it takes them again.
 document.addEventListener('visibilitychange', () => mountTerms());
 
@@ -1034,23 +954,19 @@ function openTerm(who) {
     // turn the wheel into arrow keys (the prompt history) and drop the clicks.
     const cell = (e) => {
       const r = t.box.querySelector('canvas')?.getBoundingClientRect();
-      if (!r) return null;
-      return [Math.min(t.term.cols, Math.max(1, Math.floor((e.clientX - r.left) / r.width * t.term.cols) + 1)),
-        Math.min(t.term.rows, Math.max(1, Math.floor((e.clientY - r.top) / r.height * t.term.rows) + 1))];
+      return r ? cellAt(r, e.clientX, e.clientY, t.term.cols, t.term.rows) : null;
     };
-    const mods = (e) => (e.altKey ? 8 : 0) + (e.ctrlKey ? 16 : 0);
-    const sgr = (b, c, up = false) => post({ data: `\x1b[<${b};${c[0]};${c[1]}${up ? 'm' : 'M'}` });
+    const mods = mouseMods;
+    const sgr = (b, c, up = false) => post({ data: sgrMouse(b, c, up) });
     const mouse = () => t.sid && t.term.hasMouseTracking();
     let wheel = 0;
     t.term.attachCustomWheelEventHandler((e) => {
       if (!mouse()) return t.term.wasmTerm?.isAlternateScreen?.() ?? false;
       const c = cell(e);
       if (!c) return true;
-      wheel += e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 20 : e.deltaY;
-      const n = Math.trunc(wheel / 20);
-      if (!n) return true;
-      wheel -= n * 20;
-      for (let i = 0; i < Math.min(Math.abs(n), 8); i++) sgr((n < 0 ? 64 : 65) + mods(e), c);
+      const w = wheelSteps(wheel, e.deltaY, e.deltaMode);
+      wheel = w.acc;
+      if (w.n) post({ data: wheelCodes(w.n, mods(e), c) });
       return true;
     });
     let held = -1, last = '';

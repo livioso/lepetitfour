@@ -1,0 +1,149 @@
+// The board in a real browser (headless Chrome), against a throwaway kitchen:
+// it loads clean, the new order form walks its four steps, and the board
+// follows the kitchen live. Skipped where no Chrome is found.
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { startKitchen, ticketAt } from './support/kitchen.mjs';
+import { chrome, openPage } from './support/browser.mjs';
+
+const skip = chrome() ? false : 'no Chrome on this machine';
+const step = (p) => p.eval('Number(document.querySelector("#ticket-form").dataset.step)');
+const shown = (p, sel) => p.eval(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); return !!el && !el.hidden && el.getClientRects().length > 0; })()`);
+const toast = (p, text) => p.until(`(document.querySelector('#toast')?.textContent || '').includes(${JSON.stringify(text)})`, `the toast "${text}"`);
+
+describe('the board', { skip, concurrency: false }, () => {
+  let k, p;
+  before(async () => {
+    k = await startKitchen();
+    p = await openPage(`${k.url}/#/kitchen`);
+    await p.until('!!document.querySelector("#board tr")', 'the board to render');
+  });
+  after(async () => { await p?.close(); await k?.stop(); });
+
+  test('it loads with no errors, the terminal module too', async () => {
+    assert.deepEqual(p.errors, []);
+    const loaded = await p.eval(`performance.getEntriesByType('resource').some((r) => r.name.endsWith('/term-colors.js'))`);
+    assert.ok(loaded, 'term-colors.js was fetched');
+  });
+
+  test('the stations are on the board, with the new order button', async () => {
+    const text = await p.text('#board');
+    assert.match(text, /New order ticket/);
+    assert.match(text, /Done/);
+  });
+
+  test('the new order form opens on step 1, What', async () => {
+    await p.click('[data-act=new-ticket]');
+    await p.until('document.querySelector("#new-ticket").open', 'the form to open');
+    assert.equal(await step(p), 1);
+    assert.equal(await p.eval('document.activeElement?.name'), 'body');
+    assert.ok(!(await shown(p, '[data-wiz=back]')));
+    assert.ok(await shown(p, '[data-wiz=cancel]'));
+  });
+
+  test('with nothing said, Next stays on What', async () => {
+    await p.click('[data-wiz=next]');
+    assert.equal(await step(p), 1);
+    await toast(p, 'Say what should be cooked first');
+  });
+
+  test('said, it goes on to Ingredients, then Grade', async () => {
+    await p.type('#ticket-form [name=body]', 'Fix the **login** page\n\nIt loops after a bad password.');
+    await p.click('[data-wiz=next]');
+    assert.equal(await step(p), 2);
+    assert.ok(await shown(p, '[data-wiz=back]'));
+    await p.click('[data-wiz=next]');
+    assert.equal(await step(p), 3);
+  });
+
+  test('no model is picked for the patron', async () => {
+    assert.equal(await p.eval('document.querySelectorAll("#ticket-form [name=grade]:checked").length'), 0);
+    assert.equal(await p.eval('document.querySelectorAll("#ticket-form [name=grade]").length'), 3);
+  });
+
+  test('with no model, Review is refused: it stays on Grade', async () => {
+    await p.click('[data-go="4"]');
+    assert.equal(await step(p), 3);
+    await toast(p, 'Pick a model');
+  });
+
+  test('a model picked, Review shows what will be queued', async () => {
+    await p.click('#ticket-form [name=grade][value=classic]');
+    await p.click('[data-wiz=next]');
+    assert.equal(await step(p), 4);
+    const review = await p.text('#ticket-review');
+    assert.match(review, /Fix the login page/);
+    assert.match(review, /Classic/i);
+    assert.ok(await shown(p, '[data-wiz=queue]'));
+    assert.ok(!(await shown(p, '[data-wiz=next]')));
+  });
+
+  test('Back goes back a step, and the steps in the header go anywhere', async () => {
+    await p.click('[data-wiz=back]');
+    assert.equal(await step(p), 3);
+    await p.click('[data-go="1"]');
+    assert.equal(await step(p), 1);
+    assert.match(await p.eval('document.querySelector("#ticket-form [name=body]").value'), /login/, 'what was said is kept');
+    await p.click('[data-go="4"]');
+    assert.equal(await step(p), 4);
+  });
+
+  test('Queue it: the order is on the board, with its grade', async () => {
+    await p.click('[data-wiz=queue]');
+    await p.until('!document.querySelector("#new-ticket").open', 'the form to close');
+    await toast(p, 'is queued');
+    const t = (await k.state()).state.tasks.find((x) => x.title.includes('Fix the **login** page') || x.title.includes('login'));
+    assert.ok(t, 'the kitchen has it');
+    assert.equal(t.grade, 'classic');
+    assert.equal(t.title, 'Fix the **login** page');
+    await p.until(`!!document.querySelector('#board tr[data-open="${t.id}"]')`, 'its row');
+  });
+
+  test('opened again, the form starts fresh', async () => {
+    await p.click('[data-act=new-ticket]');
+    await p.until('document.querySelector("#new-ticket").open');
+    assert.equal(await step(p), 1);
+    assert.equal(await p.eval('document.querySelector("#ticket-form [name=body]").value'), '');
+    assert.equal(await p.eval('document.querySelectorAll("#ticket-form [name=grade]:checked").length'), 0);
+    await p.click('[data-wiz=cancel]');
+    await p.until('!document.querySelector("#new-ticket").open', 'the form to close');
+  });
+
+  test('N opens the form from the board, Escape closes it', async () => {
+    await p.eval('document.activeElement?.blur()');
+    await p.key('n', { code: 'KeyN', keyCode: 78 });
+    await p.until('document.querySelector("#new-ticket").open', 'N to open the form');
+    await p.key('Escape', { keyCode: 27 });
+    await p.until('!document.querySelector("#new-ticket").open', 'Escape to close it');
+  });
+
+  test('an order from elsewhere (the CLI, an agent) shows up live', async () => {
+    const t = (await k.post('/api/tickets', { body: 'Made from the outside' })).body;
+    await p.until(`!!document.querySelector('#board tr[data-open="${t.id}"]')`, 'the new row, without a reload');
+  });
+
+  test('a row clicked opens its ticket beside the board', async () => {
+    const t = (await k.state()).state.tasks.find((x) => x.title === 'Made from the outside');
+    await p.click(`#board tr[data-open="${t.id}"]`);
+    await p.until(`location.hash.includes(${JSON.stringify(t.id)})`, 'the route to the ticket');
+    await p.until('!document.querySelector("#detail").hidden', 'the side pane');
+    assert.match(await p.text('#detail'), /Made from the outside/);
+  });
+
+  test('cooking: its agent shows on the board, with a Terminal tab', async () => {
+    const t = (await k.state()).state.tasks.find((x) => x.title === 'Made from the outside');
+    await ticketAt(k, t.id, 'stove', (x) => x.agent?.pane);
+    await p.until(`[...document.querySelectorAll('#detail [data-tab]')].some((a) => a.dataset.tab === 'term')`, 'the Terminal tab');
+  });
+
+  test('served on the board, it leaves for Done', async () => {
+    const t = (await k.state()).state.tasks.find((x) => x.title === 'Made from the outside');
+    await k.post(`/api/tasks/${t.id}/served`);
+    await ticketAt(k, t.id, 'served');
+    await p.until(`(() => { const r = document.querySelector('#board tr[data-open="${t.id}"]'); return r?.closest('tbody')?.querySelector('tr.group th')?.textContent.trim().startsWith('Done'); })()`, 'the row under Done');
+  });
+
+  test('no errors along the way', () => {
+    assert.deepEqual(p.errors, []);
+  });
+});

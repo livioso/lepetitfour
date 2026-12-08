@@ -175,7 +175,8 @@ export async function serve() {
   watchKitchen(() => store.touch());
   setInterval(() => sched.tick().catch(() => {}), 30_000);
   sched.tick({ greet: true }).catch(() => {});
-  setInterval(() => k.watchMerges().catch(() => {}), 60_000);
+  // A merged PR is looked for every minute (LPF_MERGE_MS, for the tests).
+  setInterval(() => k.watchMerges().catch(() => {}), Number(process.env.LPF_MERGE_MS) || 60_000);
   // Cleaning as you go: on opening, and every ten minutes after.
   k.tidy().catch(() => {});
   setInterval(() => k.tidy().catch(() => {}), 600_000);

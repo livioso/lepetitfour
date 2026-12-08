@@ -1,5 +1,5 @@
 // A throwaway kitchen for a test: a temp home, a temp git repository, the fake
-// herdr (and a gh that answers nothing) first on the PATH, and the real server
+// herdr and gh (it answers from a file the test sets) first on the PATH, and the real server
 // (bin/lpf serve) on a free port. Nothing of the patron's own is touched.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -25,12 +25,12 @@ export const freePort = () => new Promise((resolve) => {
   const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
 });
 
-// A bin folder with stand-ins: the fake herdr, and gh/open that do nothing.
+// A bin folder with stand-ins: the fake herdr and gh, and an open that does nothing.
 export function fakeBin(dir) {
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin, { recursive: true });
   fs.writeFileSync(path.join(bin, 'herdr'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(ROOT, 'test/support/fake-herdr.mjs')}" "$@"\n`);
-  fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\nexit 1\n');
+  fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(ROOT, 'test/support/fake-gh.mjs')}" "$@"\n`);
   fs.writeFileSync(path.join(bin, 'open'), '#!/bin/sh\nexit 0\n');
   fs.writeFileSync(path.join(bin, 'xdg-open'), '#!/bin/sh\nexit 0\n');
   for (const f of fs.readdirSync(bin)) fs.chmodSync(path.join(bin, f), 0o755);
@@ -50,7 +50,7 @@ export async function until(fn, { timeout = 8000, every = 50, what = 'the condit
   throw new Error(`timed out waiting for ${what}${last instanceof Error ? `: ${last.message}` : ''}`);
 }
 
-export async function startKitchen({ config = {}, herdr = {} } = {}) {
+export async function startKitchen({ config = {}, herdr = {}, gh = {}, env: extraEnv = {} } = {}) {
   const dir = tmp('lpf-kitchen');
   const home = path.join(dir, 'home');
   const repo = gitRepo(path.join(dir, 'repo'));
@@ -61,10 +61,14 @@ export async function startKitchen({ config = {}, herdr = {} } = {}) {
   const logFile = path.join(dir, 'herdr.log');
   fs.writeFileSync(stateFile, JSON.stringify({ n: 0, agents: {}, fail: [], ...(typeof herdr === 'function' ? herdr({ repo, home }) : herdr) }));
   fs.writeFileSync(logFile, '');
+  const ghFile = path.join(dir, 'gh.json');
+  const ghLog = path.join(dir, 'gh.log');
+  fs.writeFileSync(ghFile, JSON.stringify({ prs: {}, ...gh }));
+  fs.writeFileSync(ghLog, '');
   const cfg = { repo, base: 'main', folder: false, parallel: 2, chef: false, startDelay: 0, patron: 'tester', ...config };
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify(cfg, null, 2));
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, LPF_HOME: home, LPF_PORT: String(port), LPF_URL: `http://127.0.0.1:${port}`,
-    FAKE_HERDR_STATE: stateFile, FAKE_HERDR_LOG: logFile };
+    FAKE_HERDR_STATE: stateFile, FAKE_HERDR_LOG: logFile, FAKE_GH_STATE: ghFile, FAKE_GH_LOG: ghLog, ...extraEnv };
   const proc = spawn(process.execPath, [LPF, 'serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
   proc.stdout.on('data', (d) => { output += d; });
@@ -87,6 +91,9 @@ export async function startKitchen({ config = {}, herdr = {} } = {}) {
     herdr() { return JSON.parse(fs.readFileSync(stateFile, 'utf8')); },
     setHerdr(fn) { const s = k.herdr(); fn(s); fs.writeFileSync(stateFile, JSON.stringify(s)); },
     calls() { return fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); },
+    // The fake gh: what each PR is (OPEN, MERGED, CLOSED), and what was asked of it.
+    setPr(url, state) { const g = JSON.parse(fs.readFileSync(ghFile, 'utf8')); g.prs[url] = state; fs.writeFileSync(ghFile, JSON.stringify(g)); },
+    ghCalls() { return fs.readFileSync(ghLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); },
     called(...prefix) { return k.calls().filter((c) => prefix.every((p, i) => c[i] === p)); },
     // The CLI, as a patron or an agent runs it, against this kitchen.
     lpf(args, extraEnv = {}) {

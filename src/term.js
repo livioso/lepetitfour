@@ -9,7 +9,8 @@ import crypto from 'node:crypto';
 import { herdr, agents } from './herdr.js';
 
 let pty;
-const loadPty = async () => (pty ||= (await import('node-pty')).default);
+// Prebuilt for macOS, Linux and Windows: nothing to compile when lpf is installed.
+const loadPty = async () => (pty ||= (await import('@lydell/node-pty')).default);
 
 const sessions = new Map(); // id -> { p, send }
 
