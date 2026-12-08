@@ -1,0 +1,113 @@
+// A throwaway kitchen for a test: a temp home, a temp git repository, the fake
+// herdr (and a gh that answers nothing) first on the PATH, and the real server
+// (bin/lpf serve) on a free port. Nothing of the patron's own is touched.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import { spawn, execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+export const LPF = path.join(ROOT, 'bin', 'lpf');
+
+export const tmp = (name = 'lpf-test') => fs.mkdtempSync(path.join(os.tmpdir(), `${name}-`));
+
+export function gitRepo(dir, branch = 'main') {
+  fs.mkdirSync(dir, { recursive: true });
+  const g = (...a) => execFileSync('git', ['-C', dir, ...a], { stdio: 'ignore' });
+  g('init', '-q', '-b', branch);
+  g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'first');
+  return dir;
+}
+
+export const freePort = () => new Promise((resolve) => {
+  const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
+});
+
+// A bin folder with stand-ins: the fake herdr, and gh/open that do nothing.
+export function fakeBin(dir) {
+  const bin = path.join(dir, 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, 'herdr'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(ROOT, 'test/support/fake-herdr.mjs')}" "$@"\n`);
+  fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\nexit 1\n');
+  fs.writeFileSync(path.join(bin, 'open'), '#!/bin/sh\nexit 0\n');
+  fs.writeFileSync(path.join(bin, 'xdg-open'), '#!/bin/sh\nexit 0\n');
+  for (const f of fs.readdirSync(bin)) fs.chmodSync(path.join(bin, f), 0o755);
+  return bin;
+}
+
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Waits until fn() is truthy (it may be async), or fails after the timeout.
+export async function until(fn, { timeout = 8000, every = 50, what = 'the condition' } = {}) {
+  const end = Date.now() + timeout;
+  let last;
+  while (Date.now() < end) {
+    try { last = await fn(); if (last) return last; } catch (e) { last = e; }
+    await sleep(every);
+  }
+  throw new Error(`timed out waiting for ${what}${last instanceof Error ? `: ${last.message}` : ''}`);
+}
+
+export async function startKitchen({ config = {}, herdr = {} } = {}) {
+  const dir = tmp('lpf-kitchen');
+  const home = path.join(dir, 'home');
+  const repo = gitRepo(path.join(dir, 'repo'));
+  fs.mkdirSync(home, { recursive: true });
+  const bin = fakeBin(dir);
+  const port = await freePort();
+  const stateFile = path.join(dir, 'herdr.json');
+  const logFile = path.join(dir, 'herdr.log');
+  fs.writeFileSync(stateFile, JSON.stringify({ n: 0, agents: {}, fail: [], ...(typeof herdr === 'function' ? herdr({ repo, home }) : herdr) }));
+  fs.writeFileSync(logFile, '');
+  const cfg = { repo, base: 'main', folder: false, parallel: 2, chef: false, startDelay: 0, patron: 'tester', ...config };
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify(cfg, null, 2));
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, LPF_HOME: home, LPF_PORT: String(port), LPF_URL: `http://127.0.0.1:${port}`,
+    FAKE_HERDR_STATE: stateFile, FAKE_HERDR_LOG: logFile };
+  const proc = spawn(process.execPath, [LPF, 'serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  proc.stdout.on('data', (d) => { output += d; });
+  proc.stderr.on('data', (d) => { output += d; });
+  const url = `http://127.0.0.1:${port}`;
+
+  const k = {
+    dir, home, repo, bin, port, url, env, proc,
+    output: () => output,
+    async api(method, p, body, { header = true } = {}) {
+      const res = await fetch(url + p, { method, headers: { 'content-type': 'application/json', ...(header ? { 'x-lpf': '1' } : {}) },
+        body: body === undefined ? undefined : JSON.stringify(body) });
+      const text = await res.text();
+      let json; try { json = JSON.parse(text); } catch { json = text; }
+      return { status: res.status, body: json, headers: res.headers };
+    },
+    post(p, body = {}) { return k.api('POST', p, body); },
+    async state() { return (await k.api('GET', '/api/state')).body; },
+    async task(id) { return (await k.state()).state.tasks.find((t) => t.id === id); },
+    herdr() { return JSON.parse(fs.readFileSync(stateFile, 'utf8')); },
+    setHerdr(fn) { const s = k.herdr(); fn(s); fs.writeFileSync(stateFile, JSON.stringify(s)); },
+    calls() { return fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); },
+    called(...prefix) { return k.calls().filter((c) => prefix.every((p, i) => c[i] === p)); },
+    // The CLI, as a patron or an agent runs it, against this kitchen.
+    lpf(args, extraEnv = {}) {
+      return new Promise((resolve) => {
+        const p = spawn(process.execPath, [LPF, ...args], { env: { ...env, ...extraEnv }, stdio: ['ignore', 'pipe', 'pipe'] });
+        let out = '', err = '';
+        p.stdout.on('data', (d) => { out += d; });
+        p.stderr.on('data', (d) => { err += d; });
+        p.on('close', (code) => resolve({ code, out, err }));
+      });
+    },
+    async stop() {
+      if (proc.exitCode === null) { proc.kill(); await new Promise((r) => proc.once('exit', r)); }
+      // What it started (git, herdr calls) may still be writing for a moment: retry.
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    },
+  };
+  await until(async () => (await fetch(`${url}/api/state`)).ok, { timeout: 15000, what: `the kitchen to open (${output})` });
+  return k;
+}
+
+// Waits for a ticket to reach a station (and, optionally, more).
+export const ticketAt = (k, id, station, extra = () => true) =>
+  until(async () => { const t = await k.task(id); return t?.station === station && extra(t) && t; }, { what: `${id} at ${station}` });

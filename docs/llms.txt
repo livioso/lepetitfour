@@ -1,0 +1,8 @@
+# Le Petit Four
+
+> Work with coding agents like a well-run kitchen. Le Petit Four runs a few coding agents (Claude Code or opencode) at once on one git repository, each in a herdr pane, and shows them on one board in the browser: what is queued, what each agent is doing, and what needs the user.
+
+- [Set up Le Petit Four](https://livioso.github.io/lepetitfour/install.md): steps for a coding agent to install and set it up for its user
+- [Principles](https://livioso.github.io/lepetitfour/principles.html): the mise en place principles behind it
+- [Source](https://github.com/livioso/lepetitfour)
+- [npm package](https://www.npmjs.com/package/lepetitfour): `npm install -g lepetitfour`

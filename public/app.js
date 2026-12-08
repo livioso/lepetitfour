@@ -1,0 +1,1660 @@
+// The board: views behind a side nav. Chef (internally `crew`: the conversation with the
+// chef de cuisine), and the kitchen (the line; filtered, what waits on the patron).
+// It holds no state of its own: the server streams the whole kitchen on every
+// change (/api/events), and render() draws it. The notification comes after
+// the draw, so what it announces is already on screen.
+
+import { marked } from './vendor/marked.js';
+import DOMPurify from './vendor/purify.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+
+// Chat messages are Markdown (GitHub's flavour: lists, code, tables, links),
+// rendered with marked and cleaned by DOMPurify, so a message can format but
+// never run anything. Links open in a new tab.
+marked.setOptions({ gfm: true, breaks: true });
+// A link put in backticks by mistake (`[name](url)`, or a bare `https://…`) is
+// still a link: a code span that holds only that is drawn as the link.
+const unescapeHtml = (x) => x.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+// A task list's box ([x] done, [ ] not) is drawn as a mark, green when done:
+// a disabled checkbox is grey, and reads as "not available" more than "done".
+marked.use({ renderer: { checkbox({ checked }) { return `<span class="check${checked ? ' on' : ''}" aria-label="${checked ? 'done' : 'not done'}"></span>`; } } });
+marked.use({ renderer: { codespan(token) {
+  const raw = unescapeHtml(typeof token === 'string' ? token : token.text).trim();
+  if (/^\[[^\]\n]+\]\([^)\s]+\)$/.test(raw)) return marked.parseInline(raw);
+  if (/^https?:\/\/\S+$/.test(raw)) return marked.parseInline(`<${raw}>`);
+  return false;
+} } });
+DOMPurify.addHook('afterSanitizeAttributes', (n) => { if (n.tagName === 'A') { n.setAttribute('target', '_blank'); n.setAttribute('rel', 'noopener'); } });
+const md = (text) => DOMPurify.sanitize(marked.parse(String(text ?? '')));
+// The same message as plain words, for one-line previews.
+const plain = (text) => { const d = document.createElement('div'); d.innerHTML = md(text); return d.textContent.replace(/\s+/g, ' ').trim(); };
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+let K = null;              // the latest snapshot: { state, stations, crew, kitchen }
+let route = { view: 'kitchen', id: null };
+let needsOnly = false; // the kitchen shows only what needs the patron
+const tabOf = new Map(); // the tab each ticket is open on
+const TAB_KEY = { term: 'T', card: 'R', order: 'O' }; // their keys, shown on the tabs
+let showOnly = null; // or one count of the summary line: scheduled, working, queued, done
+// Mac and Windows: the same keys, each labelled as its keyboard says (⌘ or Ctrl).
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const MOD = MAC ? '⌘' : 'Ctrl ';
+let lastCount = null;      // what waited on the patron (asks + unread) at the last draw
+let pending = [];          // files attached to the next message
+let dragging = null;       // the ticket being dragged on the rail
+const details = new Map(); // ticket id -> its last fetched detail (diff, screen)
+
+async function post(path, body) {
+  const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-lpf': '1' }, body: JSON.stringify(body || {}) });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) { toast(out.error || `Something went wrong (${res.status})`); throw new Error(out.error); }
+  return out;
+}
+
+function toast(text) {
+  const t = $('#toast');
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (t.hidden = true), 3500);
+}
+
+const ago = (iso) => {
+  if (!iso) return '';
+  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+  return `${Math.floor(s / 86400)}d`;
+};
+const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+// --- routes: #/crew (the chef), #/kitchen, #/kitchen/order-3fa1c/report, #/needs (the kitchen, filtered) ---
+
+function parseRoute() {
+  const h = location.hash;
+  if (/^#t\d+$/.test(h)) return { view: 'kitchen', id: h.slice(1) };
+  const [, view, id, tab] = h.match(/^#\/(crew|needs|decide|kitchen|schedule|settings)(?:\/([\w-]+)(?:\/(\w+))?)?/) || [];
+  // #/kitchen/order-3fa1c/changes: a ticket open on one of its tabs.
+  if (id && tab) tabOf.set(id, tab);
+  // #/needs is the kitchen filtered to what needs the patron (#/decide: the old pass).
+  needsOnly = view === 'needs' || view === 'decide';
+  if (needsOnly) return { view: 'kitchen', id: id || null };
+  return { view: view || 'kitchen', id: id || null };
+}
+function go(view, id) {
+  const tab = view === 'kitchen' && id && tabOf.get(id);
+  const h = `#/${view === 'kitchen' && needsOnly ? 'needs' : view}${id ? `/${id}` : ''}${tab && tab !== 'card' ? `/${tab}` : ''}`;
+  if (location.hash !== h) history.pushState(null, '', h);
+  route = { view, id };
+  render();
+}
+addEventListener('popstate', () => {
+  const was = route.view === 'kitchen' && needsOnly;
+  route = parseRoute();
+  showOnly = null;
+  if (route.view === 'kitchen' && needsOnly && !route.id && !was) openFirst = true;
+  render();
+});
+// The pass opens straight onto the first ticket that needs the patron: by the
+// nav, by 1, on arrival. Closing it (Esc) leaves the list, as asked.
+let openFirst = false;
+document.addEventListener('click', (e) => {
+  if (e.target.closest?.('a[data-nav="kitchen"]')) { showOnly = null; if (location.hash === '#/kitchen') { e.preventDefault(); render(); } return; }
+  if (!e.target.closest?.('a[data-nav="needs"]')) return;
+  showOnly = null;
+  openFirst = true;
+  if (location.hash === '#/needs') { e.preventDefault(); render(); }
+}, true);
+
+// --- what a ticket is doing, in words ------------------------------------------
+
+const hhmm = (iso) => { const d = new Date(iso); const same = d.toDateString() === new Date().toDateString();
+  return d.toLocaleString([], same ? { hour: '2-digit', minute: '2-digit' } : { weekday: 'short', hour: '2-digit', minute: '2-digit' }); };
+
+function statusOf(t) {
+  // Three words: working, needs you (and why), done.
+  const needs = (why) => ({ dot: 'needs', text: `needs you · ${why}` });
+  if (t.needs?.kind === 'error') return needs('could not start');
+  // "Review the PR" reads "review the PR": only its first letter goes small.
+  if (t.station === 'tasting') return needs(t.tasting ? t.tasting[0].toLowerCase() + t.tasting.slice(1) : 'review');
+  const a = t.agent;
+  if (!a) {
+    if (t.station === 'served') return { dot: 'idle', text: `done · ${ago(t.servedAt)} ago` };
+    return { dot: '', text: 'queued' };
+  }
+  if (a.paused) return needs('usage limit');
+  if (a.status === 'gone') return needs('agent gone');
+  if (a.idleNoReport) return needs(`${a.status === 'blocked' ? 'at a prompt' : 'idle'} ${ago(a.idleSince || a.startedAt)}`);
+  return { dot: 'working', text: `working · ${ago(a.startedAt)}` };
+}
+
+// --- what waits on the patron ----------------------------------------------------
+//
+// Orders at tasting (a draft PR to review), and agents that have gone quiet
+// without reporting or could not start.
+
+const asks = () => allAsks();
+
+// Later: the ticket is done now, and a timer queues a follow-up of it at the
+// time picked (with the review comments, if any). Not "snooze": a new ticket.
+const laterOpts = new Map(); // ticket id -> the times its Later menu offers
+function laterControl(t) {
+  if (!['stove', 'tasting'].includes(t.station)) return '';
+  const at = (days, h) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(h, 0, 0, 0); return d.toISOString(); };
+  const monday = (8 - new Date().getDay()) % 7 || 7;
+  laterOpts.set(t.id, [['In 1 hour', new Date(Date.now() + 3600_000).toISOString()], ['In 3 hours', new Date(Date.now() + 3 * 3600_000).toISOString()],
+    ['Tomorrow 09:00', at(1, 9)], ...(monday > 1 ? [['Monday 09:00', at(monday, 9)]] : [])]);
+  return `<button class="btn small" data-act="later-menu" data-id="${t.id}" title="Later (L)">Later<kbd class="k">L</kbd></button>`;
+}
+
+const kindLabel = (a) => (a.kind === 'idle' && a.t.agent?.status === 'gone' ? 'Agent gone' : a.kind === 'review' ? (a.t.tasting || 'Review') : { error: 'Could not start', idle: 'Idling' }[a.kind]);
+
+function allAsks() {
+  const out = [];
+  for (const t of K.state.tasks) {
+    if (t.station === 'tasting') out.push({ kind: 'review', t, at: t.movedAt });
+    else if (t.needs?.kind === 'error') out.push({ kind: 'error', t, at: t.needs.at });
+    else if (t.agent && (t.agent.idleNoReport || t.agent.status === 'gone')) out.push({ kind: 'idle', t, at: t.agent.idleSince || t.agent.startedAt });
+  }
+  return out.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+
+const askLine = ({ kind, t }) => (kind === 'review' ? (t.notes.filter((n) => n.kind === 'done').at(-1)?.text.split('\n').at(-1) || 'Done: review it.') : kind === 'error' ? t.needs.text : `The agent ${t.agent.status === 'gone' ? 'is gone' : `has been quiet for ${ago(t.agent.idleSince || t.agent.startedAt)}`}.`);
+
+const thread = (id) => K.state.chat.filter((m) => m.with === id);
+const unread = (id) => thread(id).slice(K.state.read?.[id] || 0).filter((m) => m.from !== 'patron').length;
+
+// --- a ticket in full ---------------------------------------------------------------
+
+// --- reviewing: comments on the diff's lines and on the tasting card, kept as a
+// draft (in this browser) until the patron sends them all back at once.
+
+const comments = (id) => { try { return JSON.parse(localStorage.getItem(`lpf-review-${id}`)) || []; } catch { return []; } };
+const saveComments = (id, list) => { list.length ? localStorage.setItem(`lpf-review-${id}`, JSON.stringify(list)) : localStorage.removeItem(`lpf-review-${id}`); render(); };
+const commentHtml = (c, i) => `<div class="rc" data-edit-comment="${i}"><span class="rc-text">${md(c.text)}</span><button class="icon" data-rm-comment="${i}" title="Remove">✕</button></div>`;
+// Said from the follow-up's side: the card is the earlier order's, not the new cook's own.
+const whereOf = (c, id) => (c.file ? `\`${c.file}:${c.line}\`${c.code ? ` (\`${c.code.trim().slice(0, 120)}\`)` : ''}` : c.picture ? `the picture \`${c.picture}\` in ${id}'s tasting card` : `${id}'s tasting card, at "${c.quote.slice(0, 200)}"`);
+// What the cook is told: every comment, where it is, and the patron's overall word.
+const reviewText = (list, overall, id) => [
+  list.length ? `Review comments on ${id}:\n\n${list.map((c) => `- ${whereOf(c, id)}: ${c.text.replace(/\n/g, '\n  ')}`).join('\n')}` : '',
+  overall.trim(),
+].filter(Boolean).join('\n\n');
+
+function diffHtml(diff, id) {
+  if (!diff) return '<div class="empty">No changes yet.</div>';
+  const list = id ? comments(id) : [];
+  let file = '', oldN = 0, newN = 0;
+  return diff.split('\n').map((l) => {
+    if (l.startsWith('diff --git')) { file = l.replace(/^diff --git a\/(\S+) b\/.*/, '$1'); return `<div class="file">${esc(file)}</div>`; }
+    if (/^(index |\+\+\+ |--- |new file|deleted file|similarity|rename |old mode|new mode|Binary )/.test(l)) return '';
+    const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(l);
+    if (h) { oldN = +h[1]; newN = +h[2]; return `<div class="hunk"><span class="no"></span>${esc(l)}</div>`; }
+    if (l === '' || l.startsWith('\\')) return '';
+    const kind = l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : '';
+    const line = kind === 'del' ? oldN : newN;
+    if (kind !== 'add') oldN++;
+    if (kind !== 'del') newN++;
+    const at = list.map((c, i) => [c, i]).filter(([c]) => c.file === file && c.line === line && c.side === (kind === 'del' ? '-' : '+'));
+    return `<div class="ln ${kind}"${id ? ` data-line="${line}" data-file="${esc(file)}" data-side="${kind === 'del' ? '-' : '+'}"` : ''}><span class="no">${line}</span>${id ? '<button class="cmt" title="Comment on this line">+</button>' : ''}${esc(l) || ' '}</div>`
+      + at.map(([c, i]) => commentHtml(c, i)).join('');
+  }).join('');
+}
+
+// What feedback does, by where the order is.
+const FEEDBACK = {
+  tickets: ['Add to the order…', 'Add'],
+  stove: ['Message the agent…', 'Send'],
+};
+
+// An order's PRs: one, or one per repository in a folder of them.
+const prsOf = (t) => t.prs || (t.pr ? [t.pr] : []);
+const repoOf = (url) => url.match(/github\.com\/[^/]+\/([^/]+)\/pull\/(\d+)/)?.slice(1).join(' #') || 'PR';
+
+// The tasting card: the page the cook wrote for the patron, with its pictures
+// served from the ticket's tasting folder. Links open beside the board; an
+// Obsidian link opens the note in the vault.
+const cardMd = (text) => {
+  const el = document.createElement('div');
+  // Links may be web, mail or Obsidian ones. The rule is DOMPurify's own, with
+  // obsidian: added: DOMPurify tests most attributes with it, not only links, so
+  // a plain value (type="checkbox") must pass too, or it is dropped.
+  el.innerHTML = DOMPurify.sanitize(marked.parse(text), { ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|obsidian):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i });
+  for (const a of el.querySelectorAll('a')) { a.target = '_blank'; a.rel = 'noopener'; }
+  drawIn(el);
+  return el.innerHTML;
+};
+
+// Mermaid diagrams in rendered Markdown: drawn once each, kept, so a redraw shows them at once.
+function drawIn(el) {
+  for (const code of el.querySelectorAll('pre > code.language-mermaid')) {
+    const src = code.textContent, drawn = diagrams.get(src);
+    if (drawn === undefined) drawDiagram(src);
+    if (typeof drawn === 'string') { const div = document.createElement('div'); div.className = 'diagram'; div.innerHTML = drawn; code.parentElement.replaceWith(div); }
+    else if (drawn?.error) code.parentElement.insertAdjacentHTML('afterend', `<p class="muted small">This diagram could not be drawn: ${esc(drawn.error)}</p>`);
+  }
+}
+// Chat Markdown, with its diagrams.
+const chatMd = (text) => { const el = document.createElement('div'); el.innerHTML = md(text); drawIn(el); return el.innerHTML; };
+
+// Mermaid diagrams are drawn by Pele (vendor/pele.js), loaded only when a card has one.
+const diagrams = new Map();
+let peleLoad = null;
+function drawDiagram(src) {
+  diagrams.set(src, null);
+  peleLoad ||= new Promise((ok, no) => {
+    const s = document.createElement('script');
+    s.src = '/vendor/pele.js';
+    s.onload = () => ok(window.pele);
+    s.onerror = () => no(new Error('the diagram renderer did not load'));
+    document.head.append(s);
+  });
+  peleLoad.then((pele) => diagrams.set(src, pele.render(src).svg))
+    .catch((e) => diagrams.set(src, { error: String(e?.message || e).split('\n')[0] }))
+    .finally(() => render());
+}
+
+function dishHtml(t, d) {
+  const src = (f) => `/api/tasks/${t.id}/tasting/${encodeURIComponent(f)}`;
+  let card = d?.card || t.report?.text || t.notes.filter((n) => n.kind === 'done').at(-1)?.text || '';
+  // Every picture is part of the card: those it does not show yet, at its end.
+  const rest = (d?.pictures || []).filter((f) => !card.includes(f) && !card.includes(encodeURIComponent(f)));
+  if (rest.length) card += `\n\n${rest.map((f) => `![${f}](${encodeURIComponent(f)})`).join('\n\n')}`;
+  // A picture named by its file in the folder is served from there.
+  card = card.replace(/(!\[[^\]]*\]\()(?!https?:|data:|\/api\/)<?([^)\s>]+)>?(\))/g, (_, a, f, c) => `${a}${src(decodeURIComponent(f).split('/').pop())}${c}`)
+    // Obsidian's callouts and [[links]], as plain Markdown.
+    .replace(/^(>[ \t]*)\[!(\w+)\][+-]?[ \t]*/gm, (_, q, k) => `${q}**${k.toUpperCase()}** `)
+    .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, a, b) => b || a);
+  if (!card) return '<div class="empty">No report.</div>';
+  const review = t.station === 'tasting';
+  const onCard = review ? comments(t.id).map((c, i) => [c, i]).filter(([c]) => !c.file) : [];
+  return `<section class="dish${review ? ' reviewing' : ''}" data-id="${t.id}"><div class="card md">${cardMd(card)}</div>
+    ${onCard.length ? `<div class="card-comments">${onCard.map(([c, i]) => `<div class="quote">${c.picture ? `picture <b>${esc(c.picture)}</b>` : `“${esc(c.quote.slice(0, 160))}${c.quote.length > 160 ? '…' : ''}”`}</div>${commentHtml(c, i)}`).join('')}</div>` : ''}
+</section>`;
+}
+
+// The changes: commits, the files (each jumps to its diff), and the diff.
+function changesHtml(t, d) {
+  if (!d) return '<div class="empty">Loading…</div>';
+  if (d.diff === undefined) return '<div class="empty">No changes on its branch yet.</div>';
+  const files = (d.diffstat || '').split('\n').slice(0, -1).map((l) => /^\s*(\S+)\s+\|\s+(.*)$/.exec(l)).filter(Boolean);
+  return `${d.commits ? `<pre class="stat">${esc(d.commits)}</pre>` : ''}
+    ${files.length ? `<ul class="files">${files.map(([, f, n]) => `<li><a href="#" data-jump="${esc(f)}">${esc(f)}</a> <span class="muted">${esc(n)}</span></li>`).join('')}</ul>` : ''}
+    <div class="diff${t.station === 'tasting' ? ' review' : ''}">${diffHtml(d.diff, t.station === 'tasting' ? t.id : null)}</div>
+    ${t.worktree?.branch ? `<p class="muted small">Branch <code>${esc(t.worktree.branch)}</code>${t.worktree.path ? ` · worktree <code>${esc(t.worktree.path)}</code>` : ''}</p>` : ''}`;
+}
+
+// At tasting and served, a ticket is read in tabs: card, changes, terminal, the order.
+
+function fullHtml(t, d) {
+  const acts = [];
+  const prs = prsOf(t);
+  for (const u of prs) acts.push(`<a class="btn good" href="${esc(u)}" target="_blank" rel="noopener">${prs.length > 1 ? `Review ${esc(repoOf(u))}` : 'Review the draft PR'}</a>`);
+  const fb = FEEDBACK[t.station];
+  // The order and its notes, one list: the order first, as the patron wrote it,
+  // then every note after it; what came of it (branch, PR, follow-ups) below.
+  const noteLi = (by, text, html = false) => `<li><div class="by">${by}</div><div class="text${html ? ' md' : ''}">${html ? text : esc(text)}</div></li>`;
+  const when = (iso) => (ago(iso) === 'just now' ? 'just now' : `${ago(iso)} ago`);
+  const orderHtml = `<ul class="notes">${t.body ? noteLi(`${esc(who(t.by || 'patron'))} · ordered · ${orderedLine(t)} · ${when(t.createdAt)}`, md(linkNamed(t.body)), true) : ''}${t.notes.map((n) => noteLi(`${esc(who(n.by))} · ${esc(n.kind)} · ${when(n.at)}`, n.text)).join('')}</ul>${factsHtml(t, true)}`;
+  const nav = (tabs, tab) => `<nav class="tabs">${tabs.map(([k, label]) => `<a class="${k === tab ? 'on' : ''}" href="#/${needsOnly ? 'needs' : 'kitchen'}/${t.id}/${k}" data-tab="${k}" data-id="${t.id}">${label}${TAB_KEY[k] ? `<kbd class="k">${TAB_KEY[k]}</kbd>` : ''}</a>`).join('')}<span class="tab-keys"><kbd class="k">[</kbd><kbd class="k">]</kbd></span></nav>`;
+  const pick = (tabs, first = tabs[0][0]) => { const tab = tabOf.get(t.id); return tabs.some(([k]) => k === tab) ? tab : first; };
+  const nFiles = (d?.diffstat || '').split('\n').length - 1;
+  // Changes only when there are some: a research ticket, or one not yet committed, has none to show.
+  const changesTab = nFiles > 0 || d?.diff || prsOf(t).length > 1 ? [['changes', `Changes${nFiles > 0 ? ` · ${nFiles}` : ''}`]] : [];
+  if (['tasting', 'served'].includes(t.station)) {
+    const tabs = [['card', 'Report'], ...changesTab, ['order', 'Order'], ...(t.agent?.pane ? [['term', 'Terminal']] : [])];
+    const tab = pick(tabs);
+    const body = { card: () => dishHtml(t, d), changes: () => changesHtml(t, d), term: () => termSlot(t.id), order: () => orderHtml }[tab]();
+    return { nav: nav(tabs, tab), body: `<div class="full" style="display:flex;flex-direction:column;gap:14px">
+      ${acts.length ? `<div class="actions">${acts.join('')}</div>` : ''}
+      ${body}</div>` };
+  }
+  // On the rail and on the stove, the same tabs: the changes so far, the order
+  // and its notes, and its terminal (or what its screen last showed), which is
+  // where it opens while it cooks.
+  const live = t.agent?.pane && t.agent.status !== 'gone';
+  const tabs = [...(d?.diffstat ? changesTab : []), ['order', 'Order'], ...(live || d?.screen ? [['term', 'Terminal']] : [])];
+  const tab = pick(tabs, live || d?.screen ? 'term' : 'order');
+  const line = fb && !t.agent?.pane ? `<div class="feedback line"><textarea rows="1" placeholder="${fb[0]}"></textarea><button class="btn primary small" data-act="feedback" data-id="${t.id}">${fb[1]}</button></div>` : '';
+  const body = { term: () => (live ? termSlot(t.id) : `<pre class="screen">${esc(d.screen.trimEnd())}</pre>`), changes: () => changesHtml(t, d), order: () => `${orderHtml}${line}` }[tab]();
+  return { nav: nav(tabs, tab), body: `<div class="full" style="display:flex;flex-direction:column;gap:14px">
+    ${acts.length ? `<div class="actions">${acts.join('')}</div>` : ''}
+    ${troubleHtml(t)}
+    ${body}
+  </div>` };
+}
+
+// A model's name can be long (provider/family-version-date…): its last part,
+// cut short with … when it has to be, and the whole name on hover.
+// Who wrote it, by the kitchen's names now: the line cook was once the commis.
+const who = (by) => (by === 'commis' ? 'cook' : by);
+const modelName = (m) => String(m || '').split('/').pop().replace(/^[^-]*\./, ''); // us.anthropic.claude-… → claude-…
+const modelTag = (m) => (m ? `<span class="model" title="${esc(m)}">${esc(modelName(m))}</span>` : '');
+
+// How it was ordered, in a few words: grade and model, and its ingredients.
+function orderedLine(t) {
+  const grade = t.grade || 'simple';
+  const model = t.agent?.model || K.kitchen.grades?.[grade] || '';
+  const names = (t.ingredients || []).map((i) => K.cookbook.ingredients.find((x) => x.id === i)?.name || i).join(', ');
+  return [esc(grade) + (model ? ` ${modelTag(model)}` : ''), names ? esc(names) : ''].filter(Boolean).join(' · ');
+}
+
+// The order at a glance: how it is cooked, by whom, where it went. Short: without
+// what the ordered line already says.
+function factsHtml(t, short = false) {
+  const link = (id) => `<a href="#/kitchen/${id}">${esc(id)}</a>`;
+  const names = (ids) => ids.map((i) => K.cookbook.ingredients.find((x) => x.id === i)?.name || i).join(', ');
+  const grade = t.grade || 'simple';
+  const model = t.agent?.model || K.kitchen.grades?.[grade] || '';
+  const later = K.state.tasks.filter((x) => x.from?.includes(t.id));
+  const when = (iso) => (iso ? `${new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} <span class="muted">(${ago(iso)}${ago(iso) === 'just now' ? '' : ' ago'})</span>` : '');
+  const rows = [
+    short ? null : ['Ingredients', t.ingredients?.length ? esc(names(t.ingredients)) : ''],
+    short ? null : ['Grade', `${esc(grade[0].toUpperCase() + grade.slice(1))}${model ? ` <span class="muted">· ${modelTag(model)}</span>` : ''}`],
+    short ? null : ['Ordered', `${when(t.createdAt)}${t.by ? ` by ${esc(who(t.by))}` : ''}`],
+    t.rounds ? ['Sent back', `${t.rounds} time${t.rounds > 1 ? 's' : ''}`] : null,
+    t.runs > 1 ? ['Started', `${t.runs} times`] : null,
+    t.worktree?.branch ? ['Branch', `<code>${esc(t.worktree.branch)}</code>`] : null,
+    t.worktree?.path ? ['Worktree', `<code>${esc(t.worktree.path)}</code>`] : null,
+    prsOf(t).length ? ['PR', prsOf(t).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(repoOf(u))}</a>`).join(', ')] : null,
+    t.from?.length ? ['Follows up on', t.from.map(link).join(', ')] : null,
+    later.length ? ['Followed up by', later.map((x) => `${link(x.id)} <span class="muted">${esc(x.title)}</span>`).join(', ')] : null,
+  ].filter((r) => r && r[1]);
+  return rows.length ? `<dl class="facts">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` : '';
+}
+
+// A ticket's header: what can be done with it, always in reach (the header stays at the top).
+function headActs(t, more = '') {
+  const b = [];
+  if (t.station === 'tasting') {
+    b.push(`<button class="btn small primary" data-act="served" data-id="${t.id}" title="Done (D)">Done<kbd class="k">D</kbd></button>`);
+  }
+  if (t.station === 'stove' && (t.agent || t.needs?.kind === 'error')) b.push(`<button class="btn small" data-act="restart" data-id="${t.id}" title="Restart (⇧R)">Restart<kbd class="k">⇧R</kbd></button>`);
+  const n = comments(t.id).length;
+  if (t.station !== 'tickets') b.push(`<button class="btn small${n ? ' sendback' : ''}" data-act="follow-up" data-id="${t.id}" title="Follow up (F)">Follow up${n ? ` · ${n} comment${n > 1 ? 's' : ''}` : ''}<kbd class="k">F</kbd></button>`);
+  b.push(laterControl(t));
+  if (['tickets', 'stove'].includes(t.station)) b.push(`<button class="btn small ghost" data-act="served" data-id="${t.id}" title="Stops its agent; the branch stays">Done</button>`);
+  const html = b.filter(Boolean).join('') + more;
+  return html ? `<div class="head-acts">${html}</div>` : '';
+}
+
+// A stove ticket in trouble says so, above its terminal: could not start (and
+// why), or its agent is gone. Restart does what is needed.
+function troubleHtml(t) {
+  if (t.needs?.kind === 'error') {
+    return `<div class="ask-box error"><span class="kind">Could not start</span><div class="q">${esc(t.needs.text)}</div>
+      ${t.needs.detail ? `<details class="muted small"><summary>Why</summary><pre class="screen">${esc(t.needs.detail)}</pre></details>` : ''}
+      <div class="actions"><button class="btn primary" data-act="restart" data-id="${t.id}">Restart</button></div></div>`;
+  }
+  if (t.agent?.status === 'gone') {
+    return `<div class="ask-box error"><span class="kind">The agent is gone</span><div class="q">Its pane is closed. Restart picks up on the same branch.</div>
+      <div class="actions"><button class="btn primary" data-act="restart" data-id="${t.id}">Restart</button></div></div>`;
+  }
+  return '';
+}
+
+async function fetchDetail(id) {
+  const d = await fetch(`/api/tasks/${id}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (d) details.set(id, d);
+  return d;
+}
+
+// Redraw a pane without losing what the patron is typing in it, or where it was scrolled.
+function keepInputs(el, html) {
+  const typed = [...el.querySelectorAll('textarea')].map((x) => [x.closest('[class]')?.className, x.value, !x.closest('[hidden]')]);
+  const top = el.scrollTop;
+  el.innerHTML = html;
+  el.querySelectorAll('textarea').forEach((x, i) => {
+    const [, value, shown] = typed[i] || [];
+    if (value) x.value = value;
+      });
+  el.scrollTop = top;
+}
+
+// --- the views ------------------------------------------------------------------------
+
+function renderNav() {
+  // Each grade says its model, in the new ticket dialog (the timer form draws its own).
+  for (const el of document.querySelectorAll('#new-ticket [data-model]')) { const m = K.kitchen.grades[el.dataset.model] || ''; el.textContent = modelName(m); el.title = m; }
+  // The pass is the kitchen filtered to what needs the patron (#/needs).
+  const here = route.view === 'kitchen' && needsOnly ? 'needs' : route.view;
+  for (const a of document.querySelectorAll('[data-nav]')) a.classList.toggle('on', a.dataset.nav === here);
+  const n = asks().length;
+  const u = unread('chef');
+  const badge = (id, v) => { const b = $(id); b.hidden = !v; b.textContent = v; };
+  // The pass rings with what needs the patron (missed timers too).
+  badge('#badge-needs', n + K.schedules.filter((x) => x.missed).length);
+  badge('#badge-crew', u);
+  // the kitchen counts what is open: queued, cooking and ready.
+  badge('#badge-kitchen', K.state.tasks.filter((t) => ['tickets', 'stove', 'tasting'].includes(t.station)).length);
+  // Missed timers ring: they wait on the patron.
+  const missed = K.schedules.filter((x) => x.missed).length;
+  badge('#badge-schedule', missed || K.schedules.filter((x) => x.enabled).length);
+  $('#badge-schedule').classList.toggle('hot', !!missed);
+  $('#badge-schedule').classList.toggle('soft', !missed);
+  const paused = K.state.tasks.some((t) => t.agent?.paused) || Object.values(K.state.crew || {}).some((c) => c.paused);
+  $('#resume').hidden = !paused;
+  document.title = `${n + u ? `(${n + u}) ` : ''}Le Petit Four`;
+}
+
+function presence(id) {
+  const c = K.state.crew?.[id];
+  if (!c) return { cls: 'gone', text: 'not in', long: 'Not in yet: send a message to call them in.' };
+  if (c.status === 'starting') return { cls: 'working', text: 'arriving', long: 'Putting on the apron…' };
+  if (c.status === 'failed') return { cls: 'blocked', text: 'could not start', long: `Could not start: ${c.error}. Check Settings → Coding agent, then write again.` };
+  if (c.paused) return { cls: 'paused', text: 'paused', long: 'Paused: the usage limit is reached. Resume when it resets.' };
+  // Working shows in the chat (the chef is working…): in the header the chef is simply here.
+  if (c.status === 'gone') return { cls: 'gone', text: 'gone', long: 'Left the kitchen. Send a message to call them back.' };
+  if (c.status === 'blocked') return { cls: 'blocked', text: 'stuck', long: 'Stuck at a prompt in herdr.' };
+  return { cls: 'idle', text: 'here', long: `In the kitchen since ${clock(c.startedAt)}.` };
+}
+
+function renderCrew() {
+  const m = K.crew[0]; // the chef de cuisine: the one to talk to
+  const p = presence(m.id);
+  $('#crew-head').innerHTML = `<div style="flex:1"><div class="row"><h2>${esc(m.name)}</h2><span class="pill ${p.cls}">${p.text}</span></div>${p.cls === 'idle' ? '' : `<p class="sub">${esc(p.long)}</p>`}</div>`;
+  $('#msg').placeholder = `Write to the ${m.name.toLowerCase()}…  (paste or drop files)`;
+  const box = $('#messages');
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  const msgs = thread(m.id);
+  const html = (msgs.length ? msgs.map((x) => `<div class="msg ${x.from === 'patron' ? 'patron' : x.from === 'kitchen' ? 'kitchen' : 'crew md'}">${x.from === 'kitchen' ? esc(x.text.replace(/^⏰ timer-[0-9a-f]+: /, 'Timer: ')) : x.from === 'patron' ? `<div class="md">${chatMd(linkNamed(x.text))}</div>` : chatMd(linkNamed(x.text))}${x.timers ? timerActs(x) : ''}${x.choices ? choiceActs(x, msgs) : ''}${x.files?.length ? `<div class="files">Attached: ${x.files.map((f) => esc(f.name)).join(', ')}</div>` : ''}${x.from === 'kitchen' ? '' : `<span class="when">${x.from === 'patron' ? esc(K.kitchen.patron) : esc(m.name)} · ${clock(x.at)}</span>`}</div>`).join('')
+    : `<div class="msg kitchen">No messages yet.</div>`)
+    // The working line always has its place: shown or not, the conversation does not move.
+    + `<div class="typing"${K.state.crew?.[m.id]?.status === 'working' ? '' : ' style="visibility:hidden"'}>${esc(m.name)} is working…</div>`;
+  // Drawn again only when it changed: a redraw must not move what is being read.
+  if (box.drawn !== html) { box.innerHTML = html; box.drawn = html; }
+  if (atBottom || renderCrew.last !== m.id) box.scrollTop = box.scrollHeight;
+  renderCrew.last = m.id;
+  // Reading the conversation is what makes it read.
+  if (unread(m.id) && !document.hidden) post('/api/crew/read', { id: m.id }).catch(() => {});
+}
+
+// A cloche on a plate, the dish already served: line art in the kitchen's colours.
+const UP_TO_DATE = `<div class="up-to-date">
+  <svg viewBox="0 0 240 170" aria-hidden="true">
+    <ellipse cx="120" cy="150" rx="92" ry="9" fill="#EFE6D8"/>
+    <path d="M28 132 H212" stroke="#C9BBA6" stroke-width="3" stroke-linecap="round"/>
+    <path d="M44 132 C44 82 78 52 120 52 C162 52 196 82 196 132" fill="#FFFDF9" stroke="#C2773A" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M62 112 C66 90 82 74 102 68" fill="none" stroke="#F2E3D2" stroke-width="5" stroke-linecap="round"/>
+    <circle cx="120" cy="44" r="8" fill="#FFFDF9" stroke="#C2773A" stroke-width="3"/>
+    <circle cx="178" cy="46" r="17" fill="#E4F1DE"/>
+    <path d="M170 46 l6 6 l11 -12" fill="none" stroke="#4B8B3B" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M44 34 l3 -8 M36 42 l-8 -3 M52 30 l5 -6" stroke="#F2C14E" stroke-width="2.5" stroke-linecap="round"/>
+  </svg>
+  <h2>You're up to date</h2>
+  <button class="btn primary" data-act="new-ticket">+ New order ticket<kbd class="k">N</kbd></button>
+  <p class="more"><button class="linkish" data-act="all-tickets">Show all tickets</button> · <a href="#/crew">Talk to the chef</a></p>
+</div>`;
+
+
+// --- settings ------------------------------------------------------------------------
+
+const STAFF = [['chef', 'Chef de cuisine']];
+
+function renderSettings() {
+  const pane = $('#settings-pane');
+  // Not under the patron's typing: the form is drawn again only when they are not in it.
+  if (pane.contains(document.activeElement) && document.activeElement.matches('input, select, textarea')) return;
+  const S = K.settings;
+  const num = (name, v) => `<input type="number" name="${name}" min="1" max="12" value="${v}">`;
+  pane.innerHTML = `<header class="pane-head"><div style="flex:1"><h2>Settings</h2>
+      <p class="sub">Saved to <code>${esc(S.config)}</code>. Changes apply at once; a new model, from the next agent started.</p></div></header>
+    <form class="settings" id="settings-form">
+      <fieldset><legend>Kitchen</legend>
+        <dl class="facts">
+          ${K.kitchen.folder ? `<dt>Folder</dt><dd><code>${esc(K.kitchen.repo)}</code></dd>`
+            : `<dt>Repository</dt><dd><code>${esc(K.kitchen.repo)}</code></dd>
+          <dt>Base branch</dt><dd><code>${esc(K.kitchen.base)}</code></dd>`}
+          <dt>Database</dt><dd><code>${esc(S.db)}</code></dd>
+          <dt>Board</dt><dd><code>${esc(S.url)}</code></dd>
+        </dl>
+        <span class="muted small">To cook in another repository, run <code>lpf init &lt;repo&gt;</code> (or <code>lpf init &lt;folder&gt; --folder</code> for a folder of repositories) and restart.</span>
+      </fieldset>
+      <fieldset><legend>Coding agent</legend>
+        <label>The agents run on
+          <select name="harness">${S.harnesses.map((x) => `<option value="${x.id}" ${x.id === S.harness ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+        <span class="muted small">Running agents keep theirs.</span>
+        <label>Start flags <input name="agent-args" value="${esc(S.agent.args)}" placeholder="none" spellcheck="false"></label>
+        <label>Usage limit looks like <span class="muted small">(a pattern on the agent's screen)</span>
+          <input name="agent-usage" value="${esc(S.agent.usageLimit)}" spellcheck="false"></label>
+        ${JSON.stringify(S.agent) !== JSON.stringify(S.agentDefaults) ? '<span><button class="btn small ghost" type="button" data-act="default-agent">Back to the defaults</button></span>' : ''}
+      </fieldset>
+      <fieldset><legend>Agents</legend>
+        <label>Agents at once, cooking and in review ${num('parallel', K.kitchen.parallel)}</label>
+        <label>Wait before an agent's first message
+          <span class="inline-num"><input type="number" name="startDelay" min="0" max="120" value="${S.startDelay ?? 10}"> seconds after it is ready, for an agent slow to take input</span></label>
+      </fieldset>
+      <fieldset><legend>Ingredients</legend>
+        <span class="muted small">What the cook is told, step by step: files in <code>${esc(K.cookbook.folder)}</code> (git). Ask the chef to change them.</span>
+        ${K.cookbook.ingredients.map((i) => `<details class="ingredient"><summary><b>${esc(i.name)}</b> <span class="muted small">${esc(i.about)}</span></summary><div class="md">${md(i.body || '')}</div></details>`).join('')}
+      </fieldset>
+      <fieldset><legend>Models</legend>
+        <datalist id="model-names">${S.modelNames.map((m) => `<option value="${esc(m)}">`).join('')}</datalist>
+        <div class="grid">
+          <label>Simple tickets <input name="grade-simple" list="model-names" value="${esc(S.grades.simple)}"></label>
+          <label>Classic tickets <input name="grade-classic" list="model-names" value="${esc(S.grades.classic)}"></label>
+          <label>Exquisite tickets <input name="grade-exquisite" list="model-names" value="${esc(S.grades.exquisite)}"></label>
+          ${STAFF.map(([id, who]) => `<label>${esc(who)} <input name="model-${id}" list="model-names" placeholder="${esc(S.harnessName)}'s default" value="${esc(S.models[id] || '')}"></label>`).join('')}
+        </div>
+        <span class="muted small">${esc(S.modelHint)}. A ticket's grade picks its agent's model.</span>
+      </fieldset>
+      <div class="actions"><button class="btn primary" type="submit">Save</button></div>
+    </form>`;
+}
+
+document.addEventListener('submit', async (e) => {
+  const f = e.target.closest('#settings-form');
+  if (!f) return;
+  e.preventDefault();
+  const v = (n) => f.elements[n].value;
+  await post('/api/settings', {
+    harness: v('harness'),
+    agent: { args: v('agent-args'), usageLimit: v('agent-usage') },
+    parallel: v('parallel'), startDelay: v('startDelay'), grades: { simple: v('grade-simple'), classic: v('grade-classic'), exquisite: v('grade-exquisite') },
+    models: Object.fromEntries(STAFF.map(([id]) => [id, v(`model-${id}`)])),
+  });
+  document.activeElement?.blur();
+  toast('Settings saved.');
+});
+
+// --- the schedule ---------------------------------------------------------------------
+
+const DAYS = [['mon', 'Monday'], ['tue', 'Tuesday'], ['wed', 'Wednesday'], ['thu', 'Thursday'], ['fri', 'Friday'], ['sat', 'Saturday'], ['sun', 'Sunday']];
+const when = (iso) => (iso ? new Date(iso).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
+const doesWhat = (x) => (x.what === 'ticket' ? `Queues ${x.grade === 'exquisite' ? 'an' : 'a'} ${x.grade || 'simple'} ticket`
+  : 'Tells the chef');
+const missedLine = (x) => `missed ${when(x.missed.at)}`;
+
+// Line icons for the timers, in the text's colour.
+const svg = (d, fill = false) => `<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><g fill="${fill ? 'currentColor' : 'none'}" stroke="${fill ? 'none' : 'currentColor'}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${d}</g></svg>`;
+const ICON = {
+  clock: svg('<circle cx="8" cy="8" r="6"/><path d="M8 4.8V8l2.2 1.5"/>'),
+  missed: svg('<circle cx="8" cy="8" r="6"/><path d="M3.8 12.2l8.4-8.4"/>'),
+  paused: svg('<path d="M6 4.5v7M10 4.5v7"/>'),
+  ticket: svg('<path d="M2.5 4.5h11v2.2a1.3 1.3 0 0 0 0 2.6v2.2h-11V9.3a1.3 1.3 0 0 0 0-2.6z"/><path d="M9.5 5v6" stroke-dasharray="1 1.6"/>'),
+  tell: svg('<path d="M3 3.5h10a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-.5.5H8l-3 2.5v-2.5H3a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z"/>'),
+  play: svg('<path d="M5.5 3.8v8.4L12.3 8z"/>', true),
+};
+// When a timer runs next, near first: "in 25m", "in 3h 10m", or its day and time.
+const soon = (iso) => {
+  const m = Math.round((Date.parse(iso) - Date.now()) / 60000);
+  if (m < 1) return 'any moment';
+  if (m < 60) return `in ${m}m`;
+  if (m < 24 * 60) return `in ${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`;
+  return hhmm(iso);
+};
+
+// Mise en place: the timers, before the rail. Missed first (all of them), then the
+// next three to run, unless opened.
+const PREP_SHOWN = 3;
+function prepHtml(only, all = false) {
+  const list = K.schedules.filter((x) => (only ? x.missed : x.enabled || x.missed))
+    .sort((a, b) => (!!b.missed - !!a.missed) || (Date.parse(a.nextRun || 0) - Date.parse(b.nextRun || 0)));
+  const late = list.filter((x) => x.missed).length;
+  const shown = all || opened.has('prep') ? list : list.slice(0, late + PREP_SHOWN);
+  const rows = shown.map((x) => {
+    const status = x.missed
+      ? `<span class="t-missed">${ICON.missed} <s>${esc(hhmm(x.missed.at))}</s> missed</span>`
+      : x.enabled && x.nextRun ? `<span class="t-next" title="${esc(when(x.nextRun))}">${ICON.clock} ${esc(soon(x.nextRun))}</span>`
+      : `<span class="muted">${ICON.paused} paused</span>`;
+    return `<tr class="timer ${x.missed ? 'late' : ''}" data-schedule="${x.id}">
+      <td class="id">${esc(x.id)}</td>
+      <td class="title"><span class="t-what" title="${esc(doesWhat(x))}">${x.what === 'tell' ? ICON.tell : ICON.ticket}</span>${esc(x.title)} <span class="muted small">${esc(x.label)}</span></td>
+      <td class="status"><span class="t-acts"><button class="run-now" data-act="run-schedule" data-id="${x.id}" title="Run now">${ICON.play}<span>Run</span></button>${x.missed ? `<button class="run-now quiet" data-act="let-timers" data-ids="${x.id}">${x.when.kind === 'once' ? 'Skip' : 'Next time'}</button>` : ''}</span><span class="t-when">${status}</span></td></tr>`;
+  }).join('');
+  const more = !all && list.length > late + PREP_SHOWN
+    ? `<button class="add-row" data-act="toggle-group" data-id="prep">${opened.has('prep') ? 'Show fewer' : `Show all ${list.length}`}</button>` : '';
+  return `<tbody class="prep"><tr class="group"><th colspan="3">Mise en place <span class="muted">· scheduled · ${list.length}</span></th></tr>${rows}
+    ${only ? '' : `<tr class="add"><td></td><td colspan="2"><span class="prep-foot"><a class="add-row" href="#/schedule/new">+ New timer</a>${more}</span></td></tr>`}</tbody>`;
+}
+
+// Under the chef's word on missed timers: a button for each one still missed.
+// The chef asks with its answers: buttons under its question while it waits;
+// once answered, the answer given stays marked.
+function choiceActs(x, msgs) {
+  const after = msgs.slice(msgs.indexOf(x) + 1);
+  const reply = after.find((c) => c.from === 'patron');
+  if (reply || after.some((c) => c.from !== 'kitchen')) {
+    return `<div class="choices answered">${x.choices.map((c) => `<span class="choice${reply?.text === c ? ' on' : ''}">${esc(c)}</span>`).join('')}</div>`;
+  }
+  return `<div class="choices">${x.choices.map((c, i) => `<button class="btn small ${i ? '' : 'primary'}" data-act="choose" data-to="${esc(x.with)}" data-text="${esc(c)}">${esc(c)}</button>`).join('')}</div>`;
+}
+
+function timerActs(m) {
+  const last = K.state.chat.findLast((c) => c.timers);
+  if (last && last !== m && last.at !== m.at) return '';
+  const left = m.timers.map((id) => K.schedules.find((x) => x.id === id)).filter((x) => x?.missed);
+  if (!left.length) return '<div class="msg-acts done">Handled.</div>';
+  // One line each, the patron's choice: run it now, or let it wait for its next
+  // time (a one-off has none: skip it).
+  return `<div class="msg-acts">${left.map((x) => `<div class="ma-row"><span class="ma-name">${x.what === 'tell' ? ICON.tell : ICON.ticket} ${esc(x.title)}</span>
+    <button class="btn small primary" data-act="run-timers" data-ids="${x.id}">${ICON.play} Run now</button>
+    <button class="btn small ghost" data-act="let-timers" data-ids="${x.id}">${x.when.kind === 'once' ? 'Skip' : 'Next time'}</button></div>`).join('')}</div>`;
+}
+
+function renderSchedule() {
+  const list = K.schedules;
+  const sel = route.id === 'new' ? 'new' : list.find((x) => x.id === route.id)?.id || list[0]?.id || 'new';
+  $('#schedule-list').innerHTML = list.length
+    ? list.map((x) => `<div class="li ${x.id === sel ? 'on' : ''} ${x.enabled ? '' : 'off'}" data-schedule="${x.id}">
+        <span class="txt"><span class="top"><span class="name">${esc(x.title)}</span>${x.missed ? '<span class="pill blocked">missed</span>' : `<span class="pill ${x.enabled ? 'idle' : ''}">${x.enabled ? 'on' : x.when.kind === 'once' ? 'done' : 'paused'}</span>`}</span>
+          <span class="preview">${esc(x.label)} · ${esc(doesWhat(x).toLowerCase())}</span>
+          <span class="when">${x.missed ? `${esc(missedLine(x))}${x.enabled && x.nextRun ? ` · next: ${when(x.nextRun)}` : ''}` : x.enabled && x.nextRun ? `next: ${when(x.nextRun)}` : x.lastRun ? `last: ${when(x.lastRun)}` : 'not scheduled'}</span></span></div>`).join('')
+    : '<div class="empty" style="padding:6px 18px">No timers yet.</div>';
+  const pane = $('#schedule-pane');
+  if (pane.dataset.for === sel && pane.contains(document.activeElement)) return; // do not redraw under the patron's typing
+  const x = list.find((s) => s.id === sel);
+  pane.dataset.for = sel;
+  pane.innerHTML = scheduleForm(x);
+  syncForm();
+}
+
+function scheduleForm(x) {
+  const w0 = x?.when || { kind: 'weekdays', time: '09:00', every: 4 };
+  // A timer from before ("weekly", one day) opens as "on these days" with that day ticked.
+  const w = w0.kind === 'weekly' ? { ...w0, kind: 'days', days: [w0.day || 'mon'] } : w0;
+  const opt = (v, label, cur) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
+  const localAt = w.at ? new Date(new Date(w.at).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+  return `<header class="pane-head"><div style="flex:1"><h2>${x ? esc(x.title) : 'New timer'}</h2>
+      ${x ? `<p class="sub">${esc(x.label)}${x.lastRun ? ` · last: ${esc(x.lastResult || '')}` : ''}</p>` : ''}</div></header>
+    ${x?.missed ? `<p class="missed">${esc(missedLine(x)).replace(/^m/, 'M')}: the kitchen was closed. <button class="btn small" data-act="seen-schedule" data-id="${x.id}">Got it</button></p>` : ''}
+    <form class="sched-form" id="schedule-form" data-id="${x?.id || ''}">
+      <label>Name<input name="title" value="${esc(x?.title || '')}" placeholder="Update dependencies" required></label>
+      <fieldset><legend>What it does</legend>
+        <label class="radio"><input type="radio" name="what" value="ticket" ${x?.what !== 'tell' ? 'checked' : ''}> Queue a ticket</label>
+        <label class="radio"><input type="radio" name="what" value="tell" ${x?.what === 'tell' ? 'checked' : ''}> Tell the chef<input type="hidden" name="to" value="chef"></label>
+      </fieldset>
+      <div class="grade" data-for-what="ticket">${[['simple', 'Simple'], ['classic', 'Classic'], ['exquisite', 'Exquisite']]
+        .map(([v, l]) => `<label><input type="radio" name="grade" value="${v}" ${(x?.grade || 'simple') === v ? 'checked' : ''}><span><b>${l}</b><small title="${esc(K.kitchen.grades[v] || '')}">${esc(modelName(K.kitchen.grades[v]))}</small></span></label>`).join('')}</div>
+      <label><span data-for-what="ticket">Ticket description</span><span data-for-what="tell">Message</span>
+        <textarea name="text" rows="5" placeholder="What to do, or: Remind me to …">${esc(x?.text || '')}</textarea></label>
+      <fieldset><legend>When</legend>
+        <div class="row wrap">
+          <select name="kind">${opt('weekdays', 'Weekdays', w.kind)}${opt('daily', 'Every day', w.kind)}${opt('days', 'On these days', w.kind)}${opt('hours', 'Every few hours', w.kind)}${opt('once', 'Once', w.kind)}</select>
+          <span data-kind="days" class="days">${DAYS.map(([v, l]) => `<label class="day"><input type="checkbox" name="days" value="${v}" ${(w.days || []).includes(v) ? 'checked' : ''}><span>${l.slice(0, 3)}</span></label>`).join('')}</span>
+          <span data-kind="hours">every <input name="every" type="number" min="1" max="24" value="${w.every || 4}" style="width:60px"> hours, starting</span>
+          <span data-kind="weekdays daily days hours">at <input name="time" type="time" value="${w.time || '09:00'}"></span>
+          <span data-kind="once"><input name="at" type="datetime-local" value="${localAt}"></span>
+        </div>
+      </fieldset>
+      <div class="actions"><button class="btn primary" type="submit">${x ? 'Save' : 'Set the timer'}</button>
+        ${x ? `<button class="btn" type="button" data-act="run-schedule" data-id="${x.id}">Run now</button>
+        <button class="btn" type="button" data-act="toggle-schedule" data-id="${x.id}">${x.enabled ? 'Pause' : 'Resume'}</button>
+        <button class="btn ghost" type="button" data-act="delete-schedule" data-id="${x.id}">Delete</button>` : '<a class="btn ghost" href="#/schedule">Cancel</a>'}</div>
+    </form>`;
+}
+
+// Show only the fields the chosen kind and action use.
+function syncForm() {
+  const f = $('#schedule-form');
+  if (!f) return;
+  const kind = f.kind.value, what = f.what.value;
+  f.querySelectorAll('[data-kind]').forEach((el) => (el.hidden = !el.dataset.kind.split(' ').includes(kind)));
+  f.querySelectorAll('[data-for-what]').forEach((el) => (el.hidden = el.dataset.forWhat !== what));
+  f.text.placeholder = what === 'tell' ? 'Remind me to …, or a job for the chef' : "What to do, and how we'll know it's done";
+  f.to.disabled = what !== 'tell';
+}
+
+document.addEventListener('change', (e) => { if (e.target.closest('#schedule-form')) syncForm(); });
+
+document.addEventListener('submit', async (e) => {
+  const f = e.target.closest('#schedule-form');
+  if (!f) return;
+  e.preventDefault();
+  const kind = f.kind.value;
+  const body = { id: f.dataset.id || undefined, title: f.elements.title.value, what: f.what.value, to: f.to.value, text: f.text.value, grade: f.elements.grade.value,
+    when: { kind, time: f.time.value, days: [...f.querySelectorAll('input[name=days]:checked')].map((c) => c.value), every: f.every.value, at: kind === 'once' && f.at.value ? new Date(f.at.value).toISOString() : undefined } };
+  const s = await post('/api/schedules', body);
+  toast(`Timer set: next ${when(s.nextRun)}`);
+  $('#schedule-pane').dataset.for = '';
+  document.activeElement?.blur();
+  go('schedule', s.id);
+});
+
+// The line as rows: every station in line order, always, empty or not. The
+// rail is in firing order and can be dragged; the stove and tasting say how
+// many places are free.
+// The end of the line, Done, shows its newest few unless opened.
+const SHOWN = 5;
+const opened = new Set();
+const GROUPS = () => K.stations;
+
+// Finishing actions: why queued tickets wait. An agent in review holds its
+// place, so a pass full of reviews stops new starts; the line says so.
+function waitWhy(queued) {
+  const { parallel, burners } = K.kitchen;
+  if (!queued || burners < parallel) return `${Math.max(parallel - burners, 0)} of ${parallel} agent${parallel === 1 ? '' : 's'} free`;
+  const review = K.state.tasks.filter((t) => t.station === 'tasting' && t.agent).length;
+  const all = parallel === 1 ? 'the one agent' : `all ${parallel} agents`;
+  if (!review) return `${all} at work`;
+  return `${review === parallel ? all : `${review} of ${parallel} agents`} wait${review === 1 && parallel === 1 ? 's' : ''} for your review: finish one to start the next`;
+}
+
+// only: the ids to show (the "needs you" filter); groups with none of them are left out.
+function listHtml(only = null) {
+  const prep = showOnly === 'scheduled' ? prepHtml(false, true) : showOnly ? '' : only && !K.schedules.some((x) => x.missed) ? '' : prepHtml(!!only);
+  return `<table class="lines"><colgroup><col class="c-id"><col><col class="c-status"></colgroup>${prep}${showOnly === 'scheduled' ? '' : GROUPS().map((st) => {
+    let here = K.state.tasks.filter((t) => t.station === st.id);
+    if (only) { here = here.filter((t) => only.has(t.id)); if (!here.length) return ''; }
+    if (st.id === 'tickets') here.sort((a, b) => a.order - b.order);
+    const total = here.length;
+    const ended = st.id === 'served';
+    if (ended) {
+      const at = (t) => Date.parse(t.servedAt || t.movedAt);
+      here.sort((a, b) => at(b) - at(a));
+      if (!opened.has(st.id)) here = here.slice(0, SHOWN);
+    }
+    const count = `${total}`;
+    const rows = here.map((t) => {
+      const s = statusOf(t);
+      return `<tr class="${t.needs ? 'needs' : ''} ${t.id === route.id ? 'on' : ''}" data-open="${t.id}" ${st.id === 'tickets' ? `draggable="true" data-drag="${t.id}"` : ''}>
+        <td class="id">${esc(t.id)}</td><td class="title"><span class="tl"><span class="tt" title="${esc(t.title)}">${esc(t.title)}</span>${t.grade && t.grade !== 'simple' ? `<span class="pill grade-${t.grade}">${t.grade}</span>` : ''}${t.rounds ? `<span class="muted small">round ${t.rounds + 1}</span>` : ''}</span>${st.id === 'stove' && t.callback?.round === t.rounds ? `<span class="row-cb">${esc(t.callback.text)}</span>` : ''}</td>
+        <td class="status"><i class="dot ${s.dot}"></i> ${esc(s.text)}</td></tr>`;
+    }).join('');
+    const empty = !here.length && st.id !== 'tickets' ? '<tr class="none"><td></td><td colspan="2">nothing here</td></tr>' : '';
+    const add = st.id === 'tickets' && !only ? '<tr class="add"><td></td><td colspan="2"><button class="add-row" data-act="new-ticket">+ New order ticket<kbd class="k">N</kbd></button></td></tr>' : '';
+    const more = ended && (!only || showOnly === 'done') && total > SHOWN
+      ? `<tr class="add"><td></td><td colspan="2"><button class="add-row" data-act="toggle-group" data-id="${st.id}">${opened.has(st.id) ? 'Show fewer' : `Show all ${total}`}</button></td></tr>` : '';
+    return `<tbody class="${st.id === 'tickets' ? 'tickets' : ''}"><tr class="group"><th colspan="3">${esc(st.name)} <span class="muted">· ${esc(st.id === 'tickets' ? waitWhy(total) : st.who)} · ${count}</span></th></tr>${rows}${empty}${add}${more}</tbody>`;
+  }).join('')}</table>`;
+}
+
+// Filtered to what needs the patron, a ticket dealt with (done, later) makes
+// way for the next one in the list (or the one before, if it was last); null
+// when none is left. Undefined when not filtering, or the ticket is not open.
+function nextNeed(id) {
+  if (!needsOnly || route.view !== 'kitchen' || route.id !== id) return undefined;
+  const ids = [...document.querySelectorAll('#board tr[data-open]')].map((r) => r.dataset.open);
+  const i = ids.indexOf(id);
+  return ids[i + 1] || ids[i - 1] || null;
+}
+
+// At the pass with no ticket open, one that newly needs the patron opens by
+// itself (0 → 1 most of all). An open ticket is never taken away.
+let needSeen = null;
+function autoOpen() {
+  const ids = asks().map((a) => a.t.id);
+  const fresh = needSeen ? ids.filter((id) => !needSeen.has(id)) : [];
+  needSeen = new Set(ids);
+  if (route.view !== 'kitchen' || !needsOnly || route.id || !fresh.length) return;
+  route = { view: 'kitchen', id: fresh[0] };
+  history.replaceState(null, '', `#/needs/${fresh[0]}`);
+}
+
+function renderKitchen() {
+  const c = (id) => K.state.tasks.filter((t) => t.station === id).length;
+  const working = K.state.tasks.filter((t) => t.agent?.status === 'working').length;
+  const paused = K.state.tasks.filter((t) => t.agent?.paused).length;
+  const missed = K.schedules.filter((x) => x.missed).length;
+  const needs = asks().length + missed;
+  const scheduled = K.schedules.filter((x) => x.enabled && x.nextRun).length;
+  // Each count is a filter: a link to only those, again to show everything.
+  const pick = (f, n, words, act = 'show-only', on = showOnly === f) => (n || on || f === 'needs'
+    ? `<button class="filter${f === 'needs' ? ' pass' : ''}${on ? ' on' : ''}" data-act="${act}" data-f="${f}" title="${on ? 'Show everything' : `Show only ${words}`}"><b>${n}</b> ${words}</button>`
+    : `<b>${n}</b> ${words}`);
+  const parts = [pick('scheduled', scheduled, 'scheduled'), pick('working', working, 'working'), pick('queued', c('tickets'), 'queued'),
+    pick('needs', needs, needs === 1 ? 'needs you' : 'need you', 'needs-filter', needsOnly), pick('done', c('served'), 'done')];
+  if (paused) parts.push(`<b style="color:var(--tomato)">${paused} paused (usage limit)</b>`);
+  $('#summary').innerHTML = parts.join(' · ');
+  // Filtered to what needs the patron: with nothing, the quiet "up to date" page.
+  const ids = (f) => new Set(K.state.tasks.filter(f).map((t) => t.id));
+  const only = needsOnly ? new Set(asks().map((a) => a.t.id))
+    : showOnly === 'working' ? ids((t) => t.agent?.status === 'working')
+    : showOnly === 'queued' ? ids((t) => t.station === 'tickets')
+    : showOnly === 'done' ? ids((t) => t.station === 'served')
+    : showOnly ? new Set() : null;
+  const none = showOnly && showOnly !== 'scheduled' && !only.size;
+  if (!dragging) $('#board').innerHTML = needsOnly && !needs ? UP_TO_DATE : none ? `<div class="empty-pane">Nothing ${showOnly} now.</div>` : listHtml(only);
+  renderDrawer();
+}
+
+// The open ticket, beside the list. The close button is drawn once and kept,
+// and the rest is drawn again only when it changed: the panel is refreshed
+// every few seconds while an agent cooks, and a click on an element replaced
+// between press and release is lost.
+let drawn = { head: '', body: '' };
+const DRAWER_VIEWS = ['kitchen'];
+function renderDrawer() {
+  const el = $('#detail');
+  const id = DRAWER_VIEWS.includes(route.view) ? route.id : null;
+  const t = id && K.state.tasks.find((x) => x.id === id);
+  if (!t) { el.hidden = true; el.dataset.for = ''; mountTerms(); return; }
+  if (!el.querySelector('.drawer-close')) {
+    el.innerHTML = '<button class="icon drawer-close" data-act="close-detail" title="Close (Esc)">✕</button><header></header><div class="body"></div>';
+    drawn = { head: '', body: '' };
+  }
+  const st = statusOf(t);
+  // The tabs are part of the header: they stay in reach as the ticket scrolls.
+  const { nav, body } = fullHtml(t, details.get(t.id));
+  const head = `<div style="flex:1"><h2>${esc(t.title)}</h2>
+      <span class="muted small"><i class="dot ${st.dot}"></i> ${esc(st.text)} · <span class="id-plain">${esc(t.id)}</span></span></div>${headActs(t)}${nav}`;
+  const bodyEl = el.querySelector('.body');
+  if (el.dataset.for !== id) { drawn = { head: '', body: '' }; bodyEl.innerHTML = ''; }
+  if (head !== drawn.head) el.querySelector('header').innerHTML = drawn.head = head;
+  if (body !== drawn.body) { keepInputs(bodyEl, body); drawn.body = body; }
+  if (el.dataset.for !== id) bodyEl.scrollTop = 0;
+  el.dataset.for = id;
+  el.hidden = false;
+  if (!details.has(id)) fetchDetail(id).then(() => route.id === id && renderDrawer());
+}
+
+function render() {
+  if (!K) return;
+  for (const v of ['crew', 'kitchen', 'schedule', 'settings']) $(`#view-${v}`).hidden = route.view !== v;
+  renderNav();
+  if (route.view === 'crew') renderCrew();
+  if (route.view === 'schedule') renderSchedule();
+  if (route.view === 'settings') renderSettings();
+  autoOpen();
+  if (route.view === 'kitchen') renderKitchen();
+  else $('#detail').hidden = true;
+  if (openFirst && route.view === 'kitchen') {
+    openFirst = false;
+    const first = needsOnly && !route.id && document.querySelector('#board tr[data-open]')?.dataset.open;
+    if (first) { route = { view: 'kitchen', id: first }; history.replaceState(null, '', `#/needs/${first}`); renderKitchen(); }
+  }
+  mountTerms();
+
+  // After the draw: the notification announces what is now on screen.
+  const count = asks().length + unread('chef');
+  if (lastCount !== null && count > lastCount && document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+    new Notification('Le Petit Four', { body: 'Something is waiting for you.', silent: true });
+  }
+  lastCount = count;
+}
+
+// The open ticket's diff and live screen are fetched again every few seconds.
+setInterval(async () => {
+  if (document.hidden || !K) return;
+  const id = DRAWER_VIEWS.includes(route.view) ? route.id : null;
+  if (!id) return;
+  await fetchDetail(id);
+  if (DRAWER_VIEWS.includes(route.view)) renderDrawer();
+  mountTerms();
+}, 4000);
+
+// --- a live terminal: attached to the agent's herdr pane --------------------------------
+//
+// Like a second tmux client: the server runs `herdr agent attach` for each open
+// terminal; Ghostty's terminal (WebAssembly) draws the bytes, and sends back the
+// keys, clicks and the size the browser gives it. Closing it detaches.
+
+const termSlot = (who) => `<div class="term-slot" data-term="${esc(who)}"></div>`;
+const terms = new Map(); // who (ticket id or "chef") -> its live terminal
+let ghostty = null;
+const loadGhostty = () => (ghostty ||= import('/vendor/ghostty/ghostty-web.js').then(async (G) => { await G.init(); return G; }));
+// The kitchen's light paper, with the 16 colours darkened to read on it (any agent, any harness).
+const TERM_THEME = { background: '#FFFDF9', foreground: '#2F2A24', cursor: '#C2773A', cursorAccent: '#FFFDF9', selectionBackground: '#F6E6D6',
+  black: '#2F2A24', red: '#B8432B', green: '#3F7A31', yellow: '#9A6A0B', blue: '#3A5C93', magenta: '#8A4A8C', cyan: '#2C7A7B', white: '#8C8073',
+  brightBlack: '#6E655A', brightRed: '#D0553A', brightGreen: '#4B8B3B', brightYellow: '#B07D12', brightBlue: '#46689E', brightMagenta: '#9C5AA0', brightCyan: '#358E8F', brightWhite: '#6E655A' };
+
+// Agents pick their colours for a dark terminal or a light one. On the kitchen's
+// paper, any text colour too faint to read is darkened (WCAG 4.5:1). An agent made
+// for a dark terminal (opencode) is turned over: its greys are inverted, so its
+// darkest background is the paper, each lighter panel a step darker and warm like
+// the board's, its white text the ink and its grey text the muted grey. Colours
+// with a hue keep it: a dark one as a pale tint behind, a light one darkened to
+// read. For any agent: it only reads the colour codes.
+const PAPER = [255, 253, 249];
+const lum = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+const XTERM = (n) => { // the 256-colour cube and greys, as RGB
+  if (n < 232) { n -= 16; const v = (k) => (k ? 55 + k * 40 : 0); return [v(Math.floor(n / 36)), v(Math.floor(n / 6) % 6), v(n % 6)]; }
+  const g = 8 + (n - 232) * 10; return [g, g, g];
+};
+const mix = (c, to, t) => c.map((v, i) => Math.round(v + (to[i] - v) * t));
+const tones = new Map();
+function readable(c) {
+  const k = c.join();
+  if (!tones.has(k)) { let o = c; for (let t = 0.1; contrast(o, PAPER) < 4.5 && t <= 1; t += 0.1) o = mix(c, [0, 0, 0], t); tones.set(k, o); }
+  return tones.get(k);
+}
+const INK = [47, 42, 36], MUTED = [140, 128, 115], PANEL = [226, 212, 192];
+const neutral = (c) => Math.max(...c) - Math.min(...c) < 28;
+const value = (c) => Math.max(...c) / 255;
+function lightBg(c) {
+  if (lum(c) >= 0.35) return c;
+  if (!neutral(c)) return mix(c, PAPER, 0.85);
+  return mix(PAPER, PANEL, Math.min(1, Math.max(0, (value(c) - 0.04) / 0.22)));
+}
+// Dark text from an agent on a dark screen is drawing, not words (an edge, a
+// shadow): it turns over with the backgrounds. Known once its first dark background shows.
+function lightFg(c, dark) {
+  if (!neutral(c)) return readable(c);
+  if (value(c) > 0.45) return readable(mix(INK, MUTED, (1 - value(c)) / 0.55));
+  return dark && value(c) < 0.3 ? lightBg(c) : readable(c);
+}
+function tameSgr(params, t) {
+  const p = params.split(';');
+  const out = [];
+  for (let i = 0; i < p.length; i++) {
+    if ((p[i] === '38' || p[i] === '48') && (p[i + 1] === '2' || p[i + 1] === '5')) {
+      const rgb = p[i + 1] === '2' ? p.slice(i + 2, i + 5).map(Number) : (Number(p[i + 2]) >= 16 ? XTERM(Number(p[i + 2])) : null);
+      if (!rgb) { out.push(...p.slice(i, i + 3)); i += 2; continue; }
+      if (p[i] === '48' && neutral(rgb) && value(rgb) < 0.1) t.dark = true;
+      const c = p[i] === '38' ? lightFg(rgb, t.dark) : lightBg(rgb);
+      if (p[i] === '48') { const k = c.join(); (t.bgs ||= new Map()).set(k, (t.bgs.get(k) || 0) + 1); }
+      out.push(p[i], '2', ...c);
+      i += p[i + 1] === '2' ? 4 : 2;
+      continue;
+    }
+    out.push(p[i]);
+  }
+  return out.join(';');
+}
+// A chunk may end inside a colour code: that piece waits for the next chunk.
+function tame(t, data) {
+  data = (t.rest || '') + data;
+  const cut = data.lastIndexOf('\x1b');
+  t.rest = '';
+  if (cut >= 0 && data.length - cut < 40 && !/^\x1b\[[0-9;:]*[@-~]/.test(data.slice(cut)) && !/^\x1b[^[]/.test(data.slice(cut))) { t.rest = data.slice(cut); data = data.slice(0, cut); }
+  const out = data.replace(/\x1b\[([0-9;]*)m/g, (m, ps) => (/(?:^|;)[34]8;/.test(ps) ? `\x1b[${tameSgr(ps, t)}m` : m));
+  matchFrame(t);
+  return out;
+}
+// The frame around the screen (its padding, the strip the cells do not fill)
+// takes the background the agent paints most, so its screen has no edge of
+// another white. An agent that paints none keeps the paper.
+function matchFrame(t) {
+  if (!t.bgs || !t.el) return;
+  let best = null, n = 0;
+  for (const [k, c] of t.bgs) if (c > n) { best = k; n = c; }
+  if (n < 20 || best === t.frame) return;
+  t.frame = best;
+  t.el.style.setProperty('--term-bg', `rgb(${best})`);
+}
+
+// A board tab in the background lets its terminals go; back in front, it takes them again.
+document.addEventListener('visibilitychange', () => mountTerms());
+
+// Put every live terminal in its place after a draw; close those no longer shown.
+// A slot in a hidden panel or view (a closed ticket, another page) is not shown.
+function mountTerms() {
+  const shown = new Set();
+  for (const slot of document.querySelectorAll('.term-slot[data-term]')) {
+    if (slot.closest('[hidden]') || document.hidden) continue;
+    const who = slot.dataset.term;
+    shown.add(who);
+    const t = terms.get(who) || openTerm(who);
+    if (t.el.parentElement !== slot) {
+      slot.replaceChildren(t.el);
+      if (t.focused) t.term?.focus();
+      t.fit?.fit();
+    }
+  }
+  for (const [who, t] of terms) if (!shown.has(who)) { t.close(); terms.delete(who); }
+}
+
+function openTerm(who) {
+  const el = document.createElement('div');
+  el.className = 'term';
+  el.innerHTML = '<div class="term-bar"><span class="dot"></span><span class="term-title">Terminal</span><span class="term-hint"></span><span class="term-keys" title="Every key and click goes to the agent, Esc too. Shift-drag selects text.">Ctrl ] to come out</span><button class="term-big" title="Full screen">⤢</button></div><div class="term-screen"></div>';
+  const t = { who, el, box: el.querySelector('.term-screen'), hint: el.querySelector('.term-hint'), term: null, fit: null, sid: null, focused: false, queue: Promise.resolve() };
+  el.addEventListener('focusin', () => { t.focused = true; el.classList.add('on'); });
+  el.addEventListener('focusout', () => { t.focused = false; el.classList.remove('on'); });
+  el.querySelector('.term-big').addEventListener('click', (e) => {
+    e.stopPropagation();
+    el.classList.toggle('big');
+    e.currentTarget.textContent = el.classList.contains('big') ? '⤡' : '⤢';
+    requestAnimationFrame(() => { t.fit?.fit(); t.term?.focus(); });
+  });
+  // Keys and sizes go in order, one request after the other.
+  const post = (body) => { if (t.sid) t.queue = t.queue.then(() => fetch(`/api/term/${encodeURIComponent(who)}/${t.sid}`,
+    { method: 'POST', headers: { 'content-type': 'application/json', 'x-lpf': '1' }, body: JSON.stringify(body) }).catch(() => {})); };
+  const state = (live, hint) => { el.classList.toggle('gone', !live); t.hint.textContent = hint; };
+  const attach = () => {
+    t.es?.close();
+    t.term.reset();
+    state(true, 'attaching…');
+    t.es = new EventSource(`/api/term/${encodeURIComponent(who)}?cols=${t.term.cols}&rows=${t.term.rows}`);
+    t.es.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.id) { t.sid = m.id; state(true, 'attached'); post({ cols: t.term.cols, rows: t.term.rows }); }
+      if (m.data) t.term.write(tame(t, m.data));
+      if ('exit' in m) { t.es.close(); t.sid = null; state(false, m.error || 'detached · click to attach again'); }
+    };
+    t.es.onerror = () => { t.es.close(); t.sid = null; state(false, 'detached · click to attach again'); };
+  };
+  el.addEventListener('mousedown', () => { if (!t.sid && t.term && !t.closed) attach(); });
+  loadGhostty().then((G) => {
+    if (t.closed) return;
+    t.term = new G.Terminal({ fontSize: 13, fontFamily: getComputedStyle(document.body).getPropertyValue('--mono').trim() || 'monospace',
+      cursorBlink: false, cursorStyle: 'bar', scrollback: 2000, theme: TERM_THEME });
+    t.fit = new G.FitAddon();
+    t.term.loadAddon(t.fit);
+    t.term.open(t.box);
+    t.fit.fit();
+    t.fit.observeResize();
+    t.term.onData((data) => post({ data }));
+    // The mouse goes to the agent, as in any terminal: herdr asks for it, and
+    // the agent scrolls on the wheel (Claude Code keeps its history itself:
+    // there are no lines above the screen to scroll to) and takes clicks and
+    // drags. Shift held, a drag selects text here instead. The library would
+    // turn the wheel into arrow keys (the prompt history) and drop the clicks.
+    const cell = (e) => {
+      const r = t.box.querySelector('canvas')?.getBoundingClientRect();
+      if (!r) return null;
+      return [Math.min(t.term.cols, Math.max(1, Math.floor((e.clientX - r.left) / r.width * t.term.cols) + 1)),
+        Math.min(t.term.rows, Math.max(1, Math.floor((e.clientY - r.top) / r.height * t.term.rows) + 1))];
+    };
+    const mods = (e) => (e.altKey ? 8 : 0) + (e.ctrlKey ? 16 : 0);
+    const sgr = (b, c, up = false) => post({ data: `\x1b[<${b};${c[0]};${c[1]}${up ? 'm' : 'M'}` });
+    const mouse = () => t.sid && t.term.hasMouseTracking();
+    let wheel = 0;
+    t.term.attachCustomWheelEventHandler((e) => {
+      if (!mouse()) return t.term.wasmTerm?.isAlternateScreen?.() ?? false;
+      const c = cell(e);
+      if (!c) return true;
+      wheel += e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 20 : e.deltaY;
+      const n = Math.trunc(wheel / 20);
+      if (!n) return true;
+      wheel -= n * 20;
+      for (let i = 0; i < Math.min(Math.abs(n), 8); i++) sgr((n < 0 ? 64 : 65) + mods(e), c);
+      return true;
+    });
+    let held = -1, last = '';
+    t.box.addEventListener('mousedown', (e) => {
+      if (!mouse() || e.shiftKey || e.button > 2) return;
+      const c = cell(e);
+      if (!c) return;
+      e.preventDefault(); e.stopPropagation();
+      t.term.focus();
+      held = e.button; last = c.join();
+      sgr(held + mods(e), c);
+    }, true);
+    window.addEventListener('mousemove', (e) => {
+      if (held < 0 || t.closed) return;
+      const c = cell(e);
+      if (!c || c.join() === last) return;
+      last = c.join();
+      sgr(32 + held + mods(e), c);
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (held < 0 || t.closed) return;
+      const c = cell(e) || last.split(',').map(Number);
+      sgr(held + mods(e), c, true);
+      held = -1;
+    });
+    t.term.onResize(({ cols, rows }) => post({ cols, rows }));
+    attach();
+  }).catch((e) => { t.box.textContent = `The terminal could not load: ${e.message}`; });
+  t.close = () => { t.closed = true; t.es?.close(); t.fit?.dispose(); t.term?.dispose(); };
+  terms.set(who, t);
+  return t;
+}
+
+// --- the composer ------------------------------------------------------------------------
+
+function renderAttachments() {
+  $('#attachments').innerHTML = pending.map((f, i) => `<span class="chip">${esc(f.name)}<button type="button" data-rm="${i}">✕</button></span>`).join('');
+}
+
+async function addFiles(files) {
+  for (const file of files) {
+    const res = await fetch(`/api/files?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'x-lpf': '1' }, body: file });
+    if (res.ok) pending.push(await res.json()); else toast(`Could not attach ${file.name}`);
+  }
+  renderAttachments();
+}
+
+async function send() {
+  const text = $('#msg').value.trim();
+  if (!text && !pending.length) return;
+  const files = pending;
+  $('#msg').value = ''; pending = []; renderAttachments();
+  await post('/api/crew/say', { to: route.id || 'chef', text: text || '(see the attached files)', files });
+}
+
+// --- events -----------------------------------------------------------------------------------
+
+document.addEventListener('click', () => { if (!menu.hidden) setTimeout(closeMenu); }, true);
+document.addEventListener('click', async (e) => {
+  const tabBtn = e.target.closest('[data-tab]');
+  if (tabBtn) { e.preventDefault(); tabOf.set(tabBtn.dataset.id, tabBtn.dataset.tab); return go('kitchen', tabBtn.dataset.id); }
+  const jump = e.target.closest('[data-jump]');
+  if (jump) { e.preventDefault(); return [...document.querySelectorAll('.diff .file')].find((x) => x.textContent === jump.dataset.jump)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  const act = e.target.closest('[data-act]');
+  if (act) {
+    e.stopPropagation();
+    const id = act.dataset.id, A = act.dataset.act;
+    const box = act.closest('.ask-box, .full');
+    if (A === 'new-ticket') return openTicket();
+    if (A === 'keys') return toggleKeys();
+    if (A === 'choose') { act.disabled = true; return post('/api/crew/say', { to: act.dataset.to || 'chef', text: act.dataset.text }); }
+    if (A === 'needs-filter') { needsOnly = !needsOnly; showOnly = null; return go('kitchen', route.id); }
+    if (A === 'show-only') { showOnly = showOnly === act.dataset.f ? null : act.dataset.f; needsOnly = false; return go('kitchen', route.id); }
+    if (A === 'all-tickets') { needsOnly = false; return go('kitchen'); }
+    if (A === 'follow-up') {
+      const list = comments(id);
+      followFrom = list.length ? id : null;
+      return openTicket(`#${id}: ${list.length ? `\n\n${reviewText(list, '', id)}` : ''}`);
+    }
+    if (A === 'later-menu') {
+      const opts = laterOpts.get(id), r = act.getBoundingClientRect();
+      if (!opts) return;
+      menu.innerHTML = `<div class="menu-head">Follow up</div>` + opts.map(([label, at]) => `<button data-act="later-at" data-id="${id}" data-at="${at}"><span>${label}</span><kbd>${/hour/.test(label) ? hhmm(at) : ''}</kbd></button>`).join('');
+      return showMenu(r.left, r.bottom + 4);
+    }
+    if (A === 'later-at') {
+      const after = nextNeed(id);
+      const list = comments(id);
+      await post(`/api/tasks/${id}/later`, { at: act.dataset.at, text: list.length ? reviewText(list, '', id) : '' });
+      localStorage.removeItem(`lpf-review-${id}`);
+      toast(`${id} is done; its follow-up is queued ${hhmm(act.dataset.at)}`);
+      if (after !== undefined) return go('kitchen', after);
+      return render();
+    }
+    if (A === 'open') return go('kitchen', id);
+    if (A === 'copy-id') { await navigator.clipboard?.writeText(id).catch(() => {}); return toast(`Copied ${id}`); }
+    if (A === 'toggle-group') { opened.has(id) ? opened.delete(id) : opened.add(id); return render(); }
+    if (A === 'default-agent') {
+      const f = $('#settings-form').elements, d = K.settings.agentDefaults;
+      f['agent-args'].value = d.args; f['agent-usage'].value = d.usageLimit;
+      return toast('Defaults put back: Save to keep them.');
+    }
+    if (A === 'new-schedule') { $('#schedule-pane').dataset.for = ''; return go('schedule', 'new'); }
+    if (A === 'run-schedule') { const s = await post('/api/schedules/run', { id }); return toast(`${s.title}: ${s.lastResult}`); }
+    if (A === 'run-timers') { const ids = act.dataset.ids.split(','); for (const x of ids) await post('/api/schedules/run', { id: x }); return toast(ids.length > 1 ? `Ran ${ids.length} timers` : 'Ran it'); }
+    if (A === 'let-timers') { for (const x of act.dataset.ids.split(',')) await post('/api/schedules/seen', { id: x }); return toast('It waits for its next time'); }
+    if (A === 'seen-schedule') { $('#schedule-pane').dataset.for = ''; return post('/api/schedules/seen', { id }); }
+    if (A === 'toggle-schedule') { $('#schedule-pane').dataset.for = ''; return post('/api/schedules/toggle', { id }); }
+    if (A === 'delete-schedule') { if (confirm('Delete this timer?')) { await post('/api/schedules/delete', { id }); go('schedule'); } return; }
+    if (A === 'close-detail') return go(route.view);
+    act.disabled = true;
+    try {
+      if (A === 'feedback') {
+        const ta = act.closest('.feedback').querySelector('textarea');
+        const was = K.state.tasks.find((x) => x.id === id)?.station;
+        // At tasting, feedback goes through the chef: it sends the order back, or follows up.
+        if (was === 'tasting') {
+          if (!ta.value.trim()) return toast('Say what to tell the chef.');
+          await post('/api/crew/say', { to: 'chef', text: `#${id} ${ta.value.trim()}` });
+          ta.value = '';
+          return toast('Told the chef. The answer is in Chef.');
+        }
+        await post(`/api/tasks/${id}/feedback`, { words: ta.value });
+        ta.value = '';
+        toast(was === 'stove' ? 'Told the agent.' : 'Added to the order.');
+      }
+      if (A === 'reply') { await post(`/api/tasks/${id}/reply`, { words: box.querySelector('textarea').value }); toast('Sent to the agent.'); }
+      if (A === 'served') {
+        const after = nextNeed(id);
+        await post(`/api/tasks/${id}/served`); localStorage.removeItem(`lpf-review-${id}`); toast(`${id} is done`);
+        if (after !== undefined) go('kitchen', after);
+      }
+      if (A === 'restart') { const r = await post(`/api/tasks/${id}/restart`); toast({ retry: `Trying ${id} again`, resume: `${id} carries on`, new: `A new agent takes ${id}` }[r.did] || 'Restarted'); }
+    } finally { act.disabled = false; render(); }
+    return;
+  }
+  const sc = e.target.closest('[data-schedule]');
+  if (sc) { $('#schedule-pane').dataset.for = ''; return go('schedule', sc.dataset.schedule); }
+  const open = e.target.closest('[data-open]');
+  if (open && !e.target.closest('a')) return go(DRAWER_VIEWS.includes(route.view) ? route.view : 'kitchen', open.dataset.open);
+  // A click beside the open ticket closes it.
+  if (DRAWER_VIEWS.includes(route.view) && route.id && !e.target.closest('#detail, dialog, .toast') && e.target.closest('.page')) return go(route.view);
+  const rm = e.target.closest('[data-rm]');
+  if (rm) { pending.splice(Number(rm.dataset.rm), 1); renderAttachments(); }
+});
+
+// --- a ticket's menu: right-click a row, as in Linear; F follows up on the row under the mouse --
+
+const menu = document.createElement('div');
+menu.className = 'row-menu'; menu.hidden = true;
+document.body.append(menu);
+let hoverId = null;
+document.addEventListener('mouseover', (e) => { hoverId = e.target.closest?.('tr[data-open]')?.dataset.open || null; });
+document.addEventListener('contextmenu', (e) => {
+  const row = e.target.closest('tr[data-open]');
+  if (!row) return;
+  e.preventDefault();
+  const t = K.state.tasks.find((x) => x.id === row.dataset.open);
+  const item = (act, label, key = '') => `<button data-act="${act}" data-id="${t.id}"><span>${label}</span><kbd>${key}</kbd></button>`;
+  menu.innerHTML = [
+    item('open', 'Open', '↵'),
+    t.station !== 'tickets' ? item('follow-up', 'Follow up', 'F') : '',
+    t.station !== 'served' ? item('served', 'Done') : '',
+    '<hr>', item('copy-id', `Copy ${t.id}`),
+  ].join('');
+  showMenu(e.clientX, e.clientY);
+});
+function showMenu(x, y) {
+  menu.hidden = false;
+  menu.style.left = `${Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8))}px`;
+}
+const closeMenu = () => { menu.hidden = true; };
+addEventListener('scroll', closeMenu, true);
+addEventListener('blur', closeMenu);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !menu.hidden) { e.stopImmediatePropagation(); return closeMenu(); }
+  if (e.target.closest('input, textarea, select, .term') || document.querySelector('dialog[open]') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === 'f' || e.key === 'F') {
+    const id = (route.view === 'kitchen' && hoverId) || route.id;
+    const t = id && K.state.tasks.find((x) => x.id === id);
+    if (t && t.station !== 'tickets') { e.preventDefault(); e.stopImmediatePropagation(); document.querySelector(`[data-act=follow-up][data-id="${t.id}"]`)?.click() ?? openTicket(`#${t.id}: `); }
+  }
+}, true);
+
+// --- commenting ---------------------------------------------------------------------------
+//
+// One small box, outside the redrawn pages so a redraw never loses what is typed:
+// it opens at a diff line (its +), at text selected in the card, or at a picture.
+
+const pop = document.createElement('div');
+pop.className = 'comment-pop'; pop.hidden = true;
+pop.innerHTML = `<div class="what muted small"></div><textarea rows="3" placeholder="Your comment (Markdown is fine). ${MOD}↵ adds it."></textarea>
+  <div class="row end"><a class="open-pic small" target="_blank" rel="noopener" hidden>Open the picture</a><button class="btn small ghost" data-pop="cancel">Cancel</button><button class="btn small primary" data-pop="add">Add comment</button></div>`;
+document.body.append(pop);
+let popFor = null; // { id, comment, index? }
+const selBtn = document.createElement('button');
+selBtn.className = 'btn small sel-comment'; selBtn.textContent = 'Comment'; selBtn.hidden = true;
+document.body.append(selBtn);
+
+function openPop(at, id, comment, index) {
+  popFor = { id, comment, index };
+  const r = at.getBoundingClientRect ? at.getBoundingClientRect() : at; // an element, or a rectangle
+  pop.hidden = false;
+  pop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8))}px`;
+  pop.style.top = `${r.bottom + 6 + pop.offsetHeight > innerHeight ? Math.max(8, r.top - pop.offsetHeight - 6) : r.bottom + 6}px`;
+  pop.querySelector('.what').textContent = comment.file ? `${comment.file}:${comment.line}` : comment.picture ? `The picture ${comment.picture}` : `“${comment.quote.slice(0, 120)}${comment.quote.length > 120 ? '…' : ''}”`;
+  const pic = pop.querySelector('.open-pic');
+  pic.hidden = !comment.picture;
+  if (comment.picture) pic.href = `/api/tasks/${id}/tasting/${encodeURIComponent(comment.picture)}`;
+  pop.querySelector('[data-pop=add]').textContent = index === undefined ? 'Add comment' : 'Save';
+  const ta = pop.querySelector('textarea');
+  ta.value = comment.text || '';
+  ta.focus();
+}
+function closePop() { pop.hidden = true; popFor = null; }
+function addFromPop() {
+  const text = pop.querySelector('textarea').value.trim();
+  if (!popFor) return;
+  const list = comments(popFor.id);
+  if (popFor.index !== undefined) { if (text) list[popFor.index].text = text; else list.splice(popFor.index, 1); } else if (text) list.push({ ...popFor.comment, text });
+  saveComments(popFor.id, list);
+  closePop();
+}
+pop.addEventListener('click', (e) => { const b = e.target.closest('[data-pop]'); if (b) (b.dataset.pop === 'add' ? addFromPop() : closePop()); });
+pop.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); addFromPop(); }
+  if (e.key === 'Escape') { e.preventDefault(); closePop(); }
+});
+const reviewIdOf = (el) => el.closest('.dish.reviewing')?.dataset.id || el.closest('#detail')?.dataset.for;
+
+// The line's +, a picture, or a comment to change.
+document.addEventListener('click', (e) => {
+  const plus = e.target.closest('.diff.review .cmt');
+  if (plus) {
+    const ln = plus.closest('.ln'), id = reviewIdOf(ln);
+    return openPop(ln, id, { file: ln.dataset.file, line: Number(ln.dataset.line), side: ln.dataset.side, code: ln.textContent.slice(ln.querySelector('.no').textContent.length + 1) });
+  }
+  const img = e.target.closest('.dish.reviewing img');
+  if (img && !e.target.closest('.diagram')) {
+    e.preventDefault();
+    const file = img.dataset.file || decodeURIComponent(img.getAttribute('src').split('/').pop());
+    return openPop(img, reviewIdOf(img), { picture: file });
+  }
+  const rm = e.target.closest('[data-rm-comment]');
+  if (rm) { const id = reviewIdOf(rm), list = comments(id); list.splice(Number(rm.dataset.rmComment), 1); return saveComments(id, list); }
+  const ed = e.target.closest('[data-edit-comment]');
+  if (ed && !e.target.closest('a')) { const id = reviewIdOf(ed), i = Number(ed.dataset.editComment); return openPop(ed, id, comments(id)[i], i); }
+  if (!pop.hidden && !e.target.closest('.comment-pop, .sel-comment')) closePop();
+}, true);
+
+// Text selected in the card: a Comment button beside it.
+let selQuote = null;
+document.addEventListener('mouseup', () => setTimeout(() => {
+  const s = getSelection(), text = s.toString().trim();
+  const card = s.rangeCount && s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement).closest('.dish.reviewing .card');
+  if (!text || !card) { selBtn.hidden = true; return; }
+  const r = s.getRangeAt(0).getBoundingClientRect();
+  selQuote = { id: reviewIdOf(card), quote: text, rect: r };
+  selBtn.hidden = false;
+  selBtn.style.left = `${Math.min(r.right, innerWidth - 100)}px`;
+  selBtn.style.top = `${r.bottom + 4}px`;
+}));
+selBtn.addEventListener('mousedown', (e) => e.preventDefault());
+selBtn.addEventListener('click', () => {
+  selBtn.hidden = true;
+  if (selQuote) openPop(selQuote.rect, selQuote.id, { quote: selQuote.quote });
+  getSelection().removeAllRanges();
+});
+addEventListener('scroll', () => { selBtn.hidden = true; }, true);
+
+
+// An order named in a text (order-3fa1c) links to it.
+const linkOrders = (html) => html.replace(/\b(order|timer)-[0-9a-f]{5}\b/g, (id, kind) => (kind === 'order'
+  ? (K.state.tasks.some((t) => t.id === id) ? `<a href="#/kitchen/${id}">${id}</a>` : id)
+  : (K.schedules.some((x) => x.id === id) ? `<a href="#/schedule/${id}">${id}</a>` : id)));
+
+// # names an order, in the new ticket and in the chat with the chef: typing
+// # lists the orders worth naming (on the rail, on the stove, at tasting, or
+// served in the last week), newest first; a click, Tab or Enter names it.
+// In the chat, the timers too.
+const MENTION = { '#ticket-form textarea': '#mentions', '#msg': '#msg-mentions' };
+const named = (text) => [...new Set(text.match(/\border-[0-9a-f]{5}\b/g) || [])].map((id) => K.state.tasks.find((t) => t.id === id)).filter(Boolean);
+function mentionable(q, timers = false) {
+  const week = Date.now() - 7 * 86400_000;
+  const hit = (x) => !q || `${x.id} ${x.title}`.toLowerCase().includes(q);
+  const orders = K.state.tasks.filter((t) => (t.station !== 'served' || Date.parse(t.servedAt || t.movedAt) > week) && hit(t))
+    .sort((a, b) => Date.parse(b.movedAt) - Date.parse(a.movedAt))
+    .map((t) => ({ id: t.id, title: t.title, where: K.stations.find((s) => s.id === t.station)?.name || '' }));
+  const clocks = timers ? K.schedules.filter(hit).map((x) => ({ id: x.id, title: x.title, where: x.label || 'Timer' })) : [];
+  // A query that reads like a timer puts the timers first.
+  return (/^t/.test(q) ? [...clocks, ...orders] : [...orders, ...clocks]).slice(0, 7);
+}
+function showMentions(ta) {
+  const box = $(MENTION[Object.keys(MENTION).find((sel) => ta.matches(sel))]);
+  const at = /(?:^|\s)#([\w-]*)$/.exec(ta.value.slice(0, ta.selectionStart));
+  const pick = at ? mentionable(at[1].toLowerCase(), ta.matches('#msg')) : [];
+  const follows = ta.matches('#ticket-form textarea') ? named(ta.value) : [];
+  box.innerHTML = pick.length ? `<div class="pick">${pick.map((t) => `<button type="button" data-mention="${t.id}"><b>${t.id}</b> ${esc(t.title)} <span class="muted">${esc(t.where)}</span></button>`).join('')}</div>` : '';
+  // The ticket's follow-up line has a place of its own, always there: nothing below it moves.
+  if (ta.matches('#ticket-form textarea')) {
+    $('#follows').innerHTML = follows.length
+      ? `Follows up on ${follows.map((t) => `<b>${t.id}</b> ${esc(t.title)}${t.worktree?.branch ? ' (starts from its branch)' : ''}`).join(', ')}`
+      : 'Type # to follow up on an order.';
+  }
+}
+function nameOrder(ta, id) {
+  const end = ta.selectionStart, start = ta.value.slice(0, end).lastIndexOf('#');
+  ta.value = `${ta.value.slice(0, start)}#${id} ${ta.value.slice(end)}`;
+  ta.focus(); ta.selectionStart = ta.selectionEnd = start + id.length + 2;
+  showMentions(ta);
+}
+const mentionField = (el) => el?.matches?.(Object.keys(MENTION).join(', ')) && el;
+document.addEventListener('input', (e) => { if (mentionField(e.target)) showMentions(e.target); });
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-mention]');
+  if (b) nameOrder($(Object.keys(MENTION).find((sel) => $(MENTION[sel]).contains(b))), b.dataset.mention);
+});
+// With the list open, Tab or Enter names the first order, Escape closes it; before the composer's Enter sends.
+document.addEventListener('keydown', (e) => {
+  const ta = mentionField(e.target);
+  const first = ta && $(MENTION[Object.keys(MENTION).find((sel) => ta.matches(sel))]).querySelector('[data-mention]');
+  if (!first) return;
+  if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) { e.preventDefault(); e.stopImmediatePropagation(); nameOrder(ta, first.dataset.mention); }
+  if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); first.closest('.mentions').innerHTML = ''; }
+}, true);
+
+// An order or timer named in a chat message links to it.
+const linkNamed = (text) => String(text ?? '').replace(/#?\b((order|timer)-[0-9a-f]{5})\b/g, (m, id, kind) => (kind === 'order'
+  ? (K.state.tasks.some((t) => t.id === id) ? `[#${id}](#/kitchen/${id})` : m)
+  : (K.schedules.some((x) => x.id === id) ? `[#${id}](#/schedule/${id})` : m)));
+
+let followFrom = null; // the order whose review comments the open new ticket carries
+// A dialog closes on a click outside it, on its backdrop: one that starts and
+// ends there (a selection dragged out of the text does not close it).
+let downOn = null;
+document.addEventListener('pointerdown', (e) => { downOn = e.target; }, true);
+document.addEventListener('click', (e) => {
+  const d = e.target;
+  if (!(d instanceof HTMLDialogElement) || !d.open || downOn !== d) return;
+  const r = d.getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close('cancel');
+});
+
+// A picture in a report opens large, over everything; a click or Esc closes it.
+document.addEventListener('click', (e) => {
+  const img = e.target.closest?.('.dish img');
+  if (img) {
+    e.preventDefault();
+    const z = $('#zoom');
+    z.querySelector('img').src = img.currentSrc || img.src;
+    z.querySelector('img').alt = img.alt;
+    return z.showModal();
+  }
+  if (e.target.closest?.('#zoom')) $('#zoom').close();
+});
+
+// A new ticket, step by step: what, ingredients, grade, then a last look. It
+// starts empty every time: nothing left from one cancelled before.
+const wiz = $('#ticket-form');
+const wizBody = () => wiz.elements.body.value.trim();
+function wizGo(n) {
+  if (n > 1 && !wizBody()) { n = 1; toast('Say what should be cooked first'); }
+  else if (n > 3 && !wiz.querySelector('[name=grade]:checked')) { n = 3; toast('Pick a model'); }
+  wiz.dataset.step = n;
+  for (const s of wiz.querySelectorAll('.wiz-step')) s.hidden = Number(s.dataset.step) !== n;
+  for (const b of wiz.querySelectorAll('[data-go]')) {
+    const i = Number(b.dataset.go);
+    b.parentElement.className = i === n ? 'on' : i < n ? 'past' : '';
+  }
+  wiz.querySelector('[data-wiz=back]').hidden = n === 1;
+  wiz.querySelector('[data-wiz=cancel]').hidden = n > 1;
+  wiz.querySelector('[data-wiz=next]').hidden = n === 4;
+  wiz.querySelector('[data-wiz=queue]').hidden = n !== 4;
+  wiz.querySelector('[data-wiz=keys]').textContent = n === 4 ? 'queue' : 'review';
+  if (n === 4) $('#ticket-review').innerHTML = wizReview();
+  const focus = { 1: () => wiz.elements.body, 2: () => wiz.querySelector('#ingredient-pick input'), 3: () => wiz.querySelector('[name=grade]:checked') || wiz.querySelector('[name=grade]'),
+    4: () => wiz.querySelector('[data-wiz=queue]') }[n]();
+  focus?.focus();
+}
+// The last look: everything the order will be, each part a click from its step.
+function wizReview() {
+  const f = new FormData(wiz);
+  const picked = K.cookbook.ingredients.filter((i) => f.getAll('ingredient').includes(i.id));
+  const grade = f.get('grade') || 'simple';
+  const tasting = picked.filter((i) => i.tasting).at(-1)?.tasting || 'Read the report';
+  const edit = (n) => `<button type="button" class="link" data-go="${n}">Change</button>`;
+  return `<dt>What ${edit(1)}</dt><dd class="wiz-what">${md(linkNamed(wizBody()))}</dd>
+    <dt>Ingredients ${edit(2)}</dt><dd>${picked.length ? `<ol>${picked.map((i) => `<li><b>${esc(i.name)}</b> <span class="muted">${esc(i.about)}</span></li>`).join('')}</ol>` : '<span class="muted">None: the agent looks and answers, and changes no code.</span>'}</dd>
+    <dt>Grade ${edit(3)}</dt><dd>${esc(grade[0].toUpperCase() + grade.slice(1))} <span class="muted">· ${modelTag(K.kitchen.grades[grade])}</span></dd>
+    <dt>When it is ready</dt><dd>${esc(tasting)}</dd>`;
+}
+function openTicket(prefill = '') {
+  wiz.reset();
+  $('#follows').textContent = '';
+  $('#ingredient-pick').innerHTML = K.cookbook.ingredients.map((i) => `<label><input type="checkbox" name="ingredient" value="${i.id}"><span><b>${esc(i.name)}</b>${i.about ? `<small>${esc(i.about)}</small>` : ''}</span></label>`).join('')
+    || '<p class="muted small">No ingredients in the cookbook yet.</p>';
+  $('#new-ticket').showModal();
+  for (const k of document.querySelectorAll('[data-mod-key]')) k.textContent = `${MOD}↵`;
+  wizGo(1);
+  const ta = wiz.elements.body;
+  if (prefill) { ta.value = prefill; ta.selectionStart = ta.selectionEnd = prefill.length; }
+  showMentions(ta);
+}
+wiz.addEventListener('click', (e) => {
+  const go = e.target.closest('[data-go]');
+  if (go) return wizGo(Number(go.dataset.go));
+  const w = e.target.closest('[data-wiz]')?.dataset.wiz;
+  if (w === 'next') wizGo(Number(wiz.dataset.step) + 1);
+  if (w === 'back') wizGo(Number(wiz.dataset.step) - 1);
+});
+// By keys alone: Tab from choice to choice, Space or Enter picks one, ⌘↵
+// (Ctrl+Enter) goes to the last look, and from there queues it.
+wiz.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+    e.preventDefault();
+    return Number(wiz.dataset.step) === 4 ? wiz.requestSubmit(wiz.querySelector('[data-wiz=queue]')) : wizGo(4);
+  }
+  if (e.key === 'Enter' && e.target.matches('input[type=checkbox], input[type=radio]')) { e.preventDefault(); e.target.click(); }
+});
+wiz.addEventListener('submit', async (e) => {
+  if (e.submitter?.value !== 'ok') return;
+  if (!wizBody() || !wiz.querySelector('[name=grade]:checked')) { e.preventDefault(); return wizGo(4); }
+  const f = new FormData(e.target);
+  const t = await post('/api/tickets', { body: f.get('body'), grade: f.get('grade'), ingredients: f.getAll('ingredient') });
+  toast(`${t.id} is queued`);
+  if (followFrom) { localStorage.removeItem(`lpf-review-${followFrom}`); followFrom = null; render(); }
+  e.target.reset();
+});
+
+$('#resume').addEventListener('click', async () => { const r = await post('/api/resume'); toast(`Resumed ${r.resumed} agent(s).`); });
+$('#composer').addEventListener('submit', (e) => { e.preventDefault(); send(); });
+$('#msg').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+$('#file').addEventListener('change', (e) => { addFiles([...e.target.files]); e.target.value = ''; });
+// Pasting files (a Finder copy, a screenshot) attaches them, rather than pasting their names.
+$('#msg').addEventListener('paste', (e) => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.length) { e.preventDefault(); addFiles(files); }
+});
+const composer = $('#composer');
+composer.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); composer.classList.add('drop'); } });
+composer.addEventListener('dragleave', () => composer.classList.remove('drop'));
+composer.addEventListener('drop', (e) => { e.preventDefault(); composer.classList.remove('drop'); addFiles([...e.dataTransfer.files]); });
+
+// --- the keys -------------------------------------------------------------------------------
+//
+// Arranging spaces, perfecting movements: every move within reach, the same key
+// in the same place everywhere. Places on the numbers, the list on j/k, what to
+// do with a ticket on its first letter, and Esc always takes one step back.
+// This table is the one truth: it drives the keys and the sheet (?).
+
+const sel = (q) => document.querySelector(q);
+const inDrawer = (q) => sel(`#detail:not([hidden]) ${q}`);
+const press = (el) => { if (!el) return false; el.click(); return true; };
+// Up and down the list that is on screen: tickets in the kitchen, or timers.
+function step(by) {
+  if (route.view === 'crew') return false;
+  const [attr, view] = route.view === 'schedule' ? ['data-schedule', 'schedule'] : ['data-open', 'kitchen'];
+  const ids = [...document.querySelectorAll(`.page [${attr}]`)].map((r) => r.getAttribute(attr)).filter((x, i, a) => a.indexOf(x) === i);
+  if (!ids.length) return false;
+  const i = ids.indexOf(route.id);
+  const to = i < 0 ? ids[by > 0 ? 0 : ids.length - 1] : ids[Math.max(0, Math.min(ids.length - 1, i + by))];
+  if (view === 'schedule') $('#schedule-pane').dataset.for = '';
+  if (to !== route.id) go(view, to);
+  document.querySelector(`.page [${attr}="${to}"]`)?.scrollIntoView({ block: 'nearest' });
+  return true;
+}
+function tabStep(by) {
+  const tabs = [...document.querySelectorAll('#detail:not([hidden]) .tabs [data-tab]')];
+  if (!tabs.length) return false;
+  const i = tabs.findIndex((b) => b.classList.contains('on'));
+  return press(tabs[(i + by + tabs.length) % tabs.length]);
+}
+// Into the open ticket's terminal: its tab first, at the pass.
+function intoTerm() {
+  const id = route.id;
+  if (!id) return false;
+  if (!terms.get(id) && !press(inDrawer('[data-tab="term"]'))) return false;
+  const focus = (n) => { const t = terms.get(id); if (t?.term) return t.term.focus(); if (n) setTimeout(() => focus(n - 1), 100); };
+  focus(20);
+  return true;
+}
+const ticketOpen = () => route.view === 'kitchen' && !!route.id;
+
+const KEYS = [
+  ['Places', [
+    ['1', 'The pass: the first that needs you', () => { needsOnly = true; showOnly = null; openFirst = true; go('kitchen'); }],
+    ['2', 'Kitchen: every ticket', () => { needsOnly = false; showOnly = null; go('kitchen'); }],
+    ['3', 'Chef', () => go('crew')],
+    ['4', 'Timers', () => go('schedule')],
+    [',', 'Settings', () => go('settings')],
+  ]],
+  ['In the list', [
+    ['j', 'next', () => step(1)],
+    ['k', 'previous', () => step(-1)],
+    ['Esc', 'close what is open, one step back', null],
+  ]],
+  ['On the open ticket', [
+    ['d', 'Done (when ready for review)', () => ticketOpen() && press(inDrawer('[data-act="served"].primary'))],
+    ['l', 'Later: done now, a follow-up at a time', () => ticketOpen() && press(inDrawer('[data-act="later-menu"]'))],
+    ['f', 'Follow up, with your comments', null], // its own handler: it also works on the row under the mouse
+    ['⇧R', 'Restart its agent', () => ticketOpen() && press(inDrawer('[data-act="restart"]'))],
+    ['t', 'into its terminal', () => ticketOpen() && intoTerm()],
+    ['r', 'its report', () => ticketOpen() && press(inDrawer('.tabs [data-tab="card"]'))],
+    ['o', 'its order and notes', () => ticketOpen() && press(inDrawer('.tabs [data-tab="order"]'))],
+    ['[', 'previous tab', () => ticketOpen() && tabStep(-1)],
+    [']', 'next tab', () => ticketOpen() && tabStep(1)],
+  ]],
+  ['Write', [
+    ['n', 'a new ticket', () => openTicket()],
+    ['m', 'a message to the chef', () => { go('crew'); setTimeout(() => $('#msg').focus()); }],
+    ['r', 'run the open timer now (Timers)', () => route.view === 'schedule' && press(sel('#schedule-pane [data-act="run-schedule"]'))],
+    [`${MOD}↵`, 'send, add, save', null],
+    ['Esc', 'leave the field (the text stays)', null],
+  ]],
+  ['In a terminal', [
+    ['t', 'go in (on the open ticket)', null],
+    ['Ctrl ]', 'come out: Esc belongs to the agent', null],
+  ]],
+  ['', [['?', 'these keys', () => toggleKeys()]]],
+];
+const keyOf = (e) => (e.key === 'Escape' ? 'Esc' : e.shiftKey && /^[A-Z]$/.test(e.key) ? `⇧${e.key}` : e.key);
+
+function toggleKeys() {
+  let d = $('#keys');
+  if (!d) {
+    d = document.createElement('dialog');
+    d.id = 'keys';
+    d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+    document.body.append(d);
+  }
+  if (d.open) return d.close();
+  d.innerHTML = `<h2>Keys</h2><div class="keys-grid">${KEYS.filter(([g]) => g).map(([group, list]) => `<section><h3>${esc(group)}</h3>${list.map(([k, what]) => `<div class="key-row"><kbd>${esc(k)}</kbd><span>${esc(what)}</span></div>`).join('')}</section>`).join('')}</div>`;
+  d.showModal();
+}
+
+document.addEventListener('keydown', (e) => {
+  // A terminal keeps every key, Esc too; Ctrl+] comes out of it.
+  // By the key or by its place (right of P), so it works on every layout.
+  if (e.ctrlKey && (e.key === ']' || e.code === 'BracketRight') && e.target.closest('.term')) { e.preventDefault(); e.stopImmediatePropagation(); return document.activeElement?.blur(); }
+  if (e.target.closest('.term')) return;
+  // Esc leaves a field; what was typed stays.
+  if (e.key === 'Escape' && e.target.closest('input, textarea, select') && !e.target.closest('dialog, .comment-pop')) { e.target.blur(); return; }
+  if (e.target.closest('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open]:not(#keys)') || !pop.hidden) return;
+  // Option (Mac) or AltGr (Windows: Ctrl+Alt) is how some layouts type [ ] , ?:
+  // a symbol counts with them; a letter or digit with a modifier is someone else's.
+  if (e.metaKey || ((e.ctrlKey || e.altKey) && /^[\p{L}\p{N}]$/u.test(e.key)) || (e.ctrlKey && !e.altKey)) return;
+  if ($('#keys')?.open && e.key !== '?') return; // the sheet: Esc or ? closes it
+  if (e.key === 'Escape') { if (DRAWER_VIEWS.includes(route.view) && route.id) go(route.view); return; }
+  const k = keyOf(e);
+  for (const [, list] of KEYS) for (const [key, , run] of list) {
+    if (key !== k || !run) continue;
+    if (run() !== false) { e.preventDefault(); return; }
+  }
+});
+
+// Drag tickets on the rail into the order you want them cooked.
+document.addEventListener('dragstart', (e) => {
+  const c = e.target.closest?.('[data-drag]');
+  if (!c) return;
+  dragging = c.dataset.drag;
+  c.classList.add('dragging');
+  e.dataTransfer.effectAllowed = 'move';
+});
+document.addEventListener('dragover', (e) => {
+  if (!dragging) return;
+  const over = e.target.closest?.('tbody.tickets');
+  if (!over) return;
+  e.preventDefault();
+  document.querySelectorAll('.drop-before').forEach((x) => x.classList.remove('drop-before'));
+  [...over.querySelectorAll('[data-drag]')].find((c) => e.clientY < c.getBoundingClientRect().top + c.offsetHeight / 2)?.classList.add('drop-before');
+});
+document.addEventListener('drop', async (e) => {
+  if (!dragging || !e.target.closest?.('tbody.tickets')) return;
+  e.preventDefault();
+  const rail = $('tbody.tickets');
+  const ids = [...rail.querySelectorAll('[data-drag]')].map((c) => c.dataset.drag).filter((id) => id !== dragging);
+  const before = rail.querySelector('.drop-before')?.dataset.drag;
+  ids.splice(before ? ids.indexOf(before) : ids.length, 0, dragging);
+  dragging = null;
+  await post('/api/tickets/order', { ids });
+});
+document.addEventListener('dragend', () => { dragging = null; document.querySelectorAll('.dragging, .drop-before').forEach((x) => x.classList.remove('dragging', 'drop-before')); render(); });
+
+// --- live ----------------------------------------------------------------------------------------
+
+route = parseRoute();
+function connect() {
+  const es = new EventSource('/api/events');
+  es.onopen = () => { $('#live').className = 'live on'; };
+  es.onmessage = (e) => {
+    const first = !K;
+    K = JSON.parse(e.data);
+    // With nothing chosen yet, open where the patron is needed.
+    if (first && !location.hash) { needsOnly = asks().length > 0; openFirst = needsOnly; route = { view: 'kitchen', id: null }; history.replaceState(null, '', needsOnly ? '#/needs' : '#/kitchen'); }
+    else if (first && route.view === 'kitchen' && needsOnly && !route.id) openFirst = true;
+    // With nothing chosen yet, open where the patron is needed.
+    render();
+  };
+  es.onerror = () => { $('#live').className = 'live off'; };
+}
+connect();
+// Ages ("cooking · 4m") move on even when nothing happens.
+setInterval(() => { if (K && !dragging) render(); }, 30_000);
+if ('Notification' in window && Notification.permission === 'default') {
+  document.addEventListener('click', () => Notification.requestPermission(), { once: true });
+}

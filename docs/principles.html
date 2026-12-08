@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Principles · Le Petit Four</title>
+  <meta name="description" content="The principles behind Le Petit Four, from mise en place: slow down to speed up, inspect and correct, open eyes and ears, finish what you start, call and callback, clean as you go.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Le Petit Four">
+  <meta property="og:title" content="Everything in its place · Le Petit Four">
+  <meta property="og:description" content="The principles behind Le Petit Four, from mise en place: slow down to speed up, inspect and correct, open eyes and ears, finish what you start, call and callback, clean as you go.">
+  <meta property="og:url" content="https://livioso.github.io/lepetitfour/principles.html">
+  <meta property="og:image" content="https://livioso.github.io/lepetitfour/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Le Petit Four: agentic fine dining, not AI slop. The kitchen board with agents cooking and a dish ready for review.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23C2773A'/><text x='16' y='22' font-family='Georgia' font-size='15' font-weight='700' fill='white' text-anchor='middle'>PF</text></svg>">
+  <style>
+    /* One family, one scale: 46 title, 27 headings, 24 tagline, 19 text, 17 small; code apart. */
+    :root { --wall: #FBF6EE; --line: #E6DCCD; --ink: #2F2A24; --muted: #62584D; --copper: #9A5622;
+      --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+      --mono: ui-monospace, "SF Mono", Menlo, monospace; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--wall); color: var(--ink); font: 19px/1.55 var(--serif); }
+    a { color: var(--copper); }
+    h1 { font-weight: 600; font-size: clamp(36px, 6vw, 46px); line-height: 1.1; margin: 0; }
+    h2 { font-weight: 600; font-size: 27px; line-height: 1.25; margin: 0; }
+    .tag { font-style: italic; font-size: 24px; line-height: 1.35; margin: 12px 0 0; }
+    .small { font-size: 17px; color: var(--muted); }
+    main { max-width: 768px; margin: 0 auto; padding: 64px 24px 64px; }
+    .back { margin: 0 0 32px; }
+    .tag { color: var(--muted); max-width: 600px; }
+    ol { list-style: none; padding: 0; margin: 56px 0 0; counter-reset: p; border-top: 1px solid var(--line); }
+    li { counter-increment: p; display: grid; grid-template-columns: 56px 1fr; padding: 22px 0; border-bottom: 1px solid var(--line); }
+    li::before { content: counter(p); font-style: italic; font-size: 30px; line-height: 1; color: var(--copper); padding-top: 2px; }
+    li p { margin: 4px 0 0; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="back small"><a href="index.html">← Le Petit Four</a></p>
+    <h1>Everything in its place</h1>
+    <p class="tag">A cook sets out every knife and bowl before the first order comes in. That is <a href="https://en.wikipedia.org/wiki/Mise_en_place"><i>mise en place</i></a>. Its principles run Le Petit Four:</p>
+
+    <ol>
+      <li><div><h2>Slowing down to speed up</h2><p>Run a few agents and review each one. New work waits until you catch up.</p></div></li>
+      <li><div><h2>Inspect and correct</h2><p>You check every result before it ships. Each agent shows what it did and how it tested it.</p></div></li>
+      <li><div><h2>Open eyes and ears</h2><p>See every agent on one page: what it is doing, and when it needs you.</p></div></li>
+      <li><div><h2>Finishing actions</h2><p>Close each task: done, later or follow-up. Nothing sits half-finished, so you know what is left.</p></div></li>
+      <li><div><h2>Call and callback</h2><p>Before an agent starts, it says back what it will do and when it is done. You see it on the board, and can stop a wrong turn early.</p></div></li>
+      <li><div><h2>Cleaning as you go</h2><p>Each agent works in its own place and clears it when done. The kitchen closes what is left behind, so nothing piles up.</p></div></li>
+    </ol>
+
+  </main>
+</body>
+</html>

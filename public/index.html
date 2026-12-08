@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Le Petit Four</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23C2773A'/><text x='16' y='22' font-family='Georgia' font-size='15' font-weight='700' fill='white' text-anchor='middle'>PF</text></svg>">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <nav class="side">
+    <div class="brand">
+      <div>
+        <h1>Le Petit Four</h1>
+        <p class="sub">A brigade of coding agents</p>
+      </div>
+    </div>
+    <a class="nav-item" href="#/needs" data-nav="needs"><span class="nav-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8 12.5l2.7 2.7L16 9.8"/></svg></span><span>The pass</span><span class="badge hot" id="badge-needs" hidden></span></a>
+    <a class="nav-item" href="#/kitchen" data-nav="kitchen"><span class="nav-icon"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="4.5" height="15" rx="1"/><rect x="9.75" y="4.5" width="4.5" height="10" rx="1"/><rect x="16" y="4.5" width="4.5" height="6.5" rx="1"/></svg></span><span>Kitchen</span><span class="badge soft" id="badge-kitchen" hidden></span></a>
+    <a class="nav-item" href="#/crew" data-nav="crew"><span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M4 5h16v10H9l-5 4z"/></svg></span><span>Chef</span><span class="badge" id="badge-crew" hidden></span></a>
+    <a class="nav-item" href="#/schedule" data-nav="schedule"><span class="nav-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span><span>Timers</span><span class="badge soft" id="badge-schedule" hidden></span></a>
+    <div class="side-foot">
+      <button class="btn small warn" id="resume" hidden>Resume paused agents</button>
+      <a class="nav-item" role="button" tabindex="0" style="cursor:pointer" data-act="keys"><span class="nav-icon"><svg viewBox="0 0 24 24"><rect x="3" y="6.5" width="18" height="11" rx="2"/><path d="M7 10.5h.01M10.5 10.5h.01M14 10.5h.01M17 10.5h.01M8 14h8"/></svg></span><span>Keys</span><kbd class="k">?</kbd></a>
+      <span class="live" id="live"><i></i><b>Reconnecting…</b></span>
+      <a class="nav-item" href="#/settings" data-nav="settings"><span class="nav-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4L18 18M6 18l1.6-1.6M16.4 7.6L18 6"/></svg></span><span>Settings</span></a>
+    </div>
+  </nav>
+
+  <div class="page">
+    <!-- Chef (internally: crew): the conversation with the chef de cuisine -->
+    <section class="view split" id="view-crew" hidden>
+      <div class="pane chat-pane">
+        <header class="pane-head" id="crew-head"></header>
+        <div class="messages" id="messages"></div>
+        <form class="composer" id="composer">
+          <div class="attachments" id="attachments"></div>
+          <div class="mentions" id="msg-mentions"></div>
+          <textarea id="msg" rows="2" placeholder="Write a message…  (paste or drop files)"></textarea>
+          <div class="composer-row">
+            <label class="btn ghost attach" title="Attach files"><svg class="clip" viewBox="0 0 24 24"><path d="M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4L15 7"/></svg>Attach<input type="file" id="file" multiple hidden></label>
+            <span class="muted small">⏎ send · ⇧⏎ new line</span>
+            <button class="btn primary" type="submit">Send</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+
+    <!-- Timers (internally: schedule): what the kitchen does on its own, at set times -->
+    <section class="view split" id="view-schedule" hidden>
+      <aside class="list">
+        <header class="list-head"><h2>Timers</h2><button class="btn small" data-act="new-schedule">+ New</button></header>
+        <div id="schedule-list"></div>
+      </aside>
+      <div class="pane" id="schedule-pane"></div>
+    </section>
+
+    <!-- Settings: the kitchen's config, the editable part live -->
+    <section class="view" id="view-settings" hidden>
+      <div class="pane" id="settings-pane"></div>
+    </section>
+
+    <!-- Kitchen: the line -->
+    <section class="view" id="view-kitchen" hidden>
+      <header class="kitchen-head">
+        <div id="summary" class="summary"></div>
+      </header>
+      <main class="board" id="board"></main>
+    </section>
+  </div>
+
+  <aside class="drawer" id="detail" hidden></aside>
+
+  <!-- A new order, step by step: what, then how (ingredients, grade), then a
+       last look before it is queued. ⌘↵ goes to the last look from any step. -->
+  <dialog id="new-ticket">
+    <form method="dialog" id="ticket-form" data-step="1" novalidate>
+      <header class="wiz-head">
+        <h2>New order ticket</h2>
+        <ol class="wiz-steps">
+          <li><button type="button" data-go="1">What</button></li>
+          <li><button type="button" data-go="2">Ingredients</button></li>
+          <li><button type="button" data-go="3">Grade</button></li>
+          <li><button type="button" data-go="4">Review</button></li>
+        </ol>
+      </header>
+
+      <section class="wiz-step" data-step="1">
+        <p class="wiz-ask">What should be cooked?</p>
+        <div class="compose">
+          <textarea name="body" rows="7" placeholder="What to change, roughly where, and how we'll know it's done."></textarea>
+          <div class="mentions float" id="mentions"></div>
+        </div>
+        <div class="follows muted small" id="follows"></div>
+      </section>
+
+      <section class="wiz-step" data-step="2" hidden>
+        <p class="wiz-ask">How should it be cooked?</p>
+        <div class="ing-cards" id="ingredient-pick"></div>
+      </section>
+
+      <section class="wiz-step" data-step="3" hidden>
+        <p class="wiz-ask">Which model?</p>
+        <div class="grade-cards">
+          <label><input type="radio" name="grade" value="simple"><span><b>Simple</b><code data-model="simple"></code></span></label>
+          <label><input type="radio" name="grade" value="classic"><span><b>Classic</b><code data-model="classic"></code></span></label>
+          <label><input type="radio" name="grade" value="exquisite"><span><b>Exquisite</b><code data-model="exquisite"></code></span></label>
+        </div>
+      </section>
+
+      <section class="wiz-step" data-step="4" hidden>
+        <p class="wiz-ask">Ready to queue?</p>
+        <dl class="wiz-review" id="ticket-review"></dl>
+      </section>
+
+      <footer class="row wiz-foot">
+        <button type="button" class="btn ghost" data-wiz="back">← Back</button>
+        <button class="btn ghost" value="cancel" formnovalidate data-wiz="cancel">Cancel</button>
+        <span class="muted small form-keys"><kbd class="k" data-mod-key>⌘↵</kbd> <span data-wiz="keys">review</span> · <kbd class="k">Esc</kbd> cancel</span>
+        <button type="button" class="btn" data-wiz="next">Next →</button>
+        <button class="btn primary" value="ok" data-wiz="queue">Queue it<kbd class="k" data-mod-key>⌘↵</kbd></button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="zoom" aria-label="Picture"><img alt=""></dialog>
+  <div class="toast" id="toast" hidden></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

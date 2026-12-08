@@ -1,0 +1,48 @@
+{
+  "name": "lepetitfour",
+  "version": "1.0.3",
+  "description": "Agentic fine dining: work with coding agents like a well-run kitchen, on herdr.",
+  "keywords": [
+    "coding-agents",
+    "claude-code",
+    "opencode",
+    "herdr",
+    "agents",
+    "kitchen"
+  ],
+  "homepage": "https://livioso.github.io/lepetitfour/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/livioso/lepetitfour.git"
+  },
+  "bugs": {
+    "url": "https://github.com/livioso/lepetitfour/issues"
+  },
+  "author": "Livio Bieri",
+  "license": "FSL-1.1-MIT",
+  "type": "module",
+  "bin": {
+    "lpf": "bin/lpf"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "public/",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "start": "bin/lpf serve",
+    "test": "node --test test/*.test.js",
+    "postinstall": "chmod +x node_modules/node-pty/prebuilds/*/spawn-helper 2>/dev/null || true"
+  },
+  "dependencies": {
+    "node-pty": "^1.1.0"
+  },
+  "allowScripts": {
+    "node-pty@1.1.0": true
+  }
+}

@@ -1,0 +1,283 @@
+#!/usr/bin/env node
+// lpf: Le Petit Four's one command. The patron uses it to set up and open the
+// kitchen; the agents use it to report back from their station.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync, spawn } from 'node:child_process';
+import { saveConfig, loadConfig, CONFIG } from '../src/store.js';
+import { URL_BASE } from '../src/paths.js';
+import { parseWhen } from '../src/schedule.js';
+import { checks, report as doctorReport, firstHarness } from '../src/doctor.js';
+
+const [cmd, ...args] = process.argv.slice(2);
+
+const USAGE = `lpf: Le Petit Four, a small kitchen of coding agents on herdr
+
+For the patron:
+  lpf                                            in a repository: check, set up, open the kitchen and the board
+  lpf doctor                                     what the kitchen needs on this machine, and how to get it
+  lpf init <repo> [--base <branch>] [--parallel 3]   set up the kitchen on one git repository
+  lpf serve                                      open the kitchen (keep it running)
+  lpf open                                       open the board in your browser
+  lpf list [--since 7d]                          the line, in the terminal (and what was done in those days)
+  lpf show <ticket>                              one ticket and its notes
+  lpf ticket "title" ["description"] [--classic|--exquisite] [--with worktree,pr]
+                                                 write a ticket (simple, and no ingredients, unless you say)
+  lpf tell "message"                             tell the chef something (name orders as #order-3fa1c)
+  lpf timers                                     the timers: what each does, and when
+  lpf timer "<when>" ticket "title" ["description"] [--classic|--exquisite]
+                                                 a timer that puts a ticket on the rail
+  lpf timer "<when>" tell "name" "message"       a timer that tells the chef something
+  lpf timer run|pause|resume|delete <timer>      run one now, pause or resume it, or delete it
+  lpf timer seen <timer>                         clear a timer's "missed" mark
+  lpf remind "<when>" "message"                  a reminder: a timer that tells the chef "Remind the patron: …"
+      <when>, once:      in 2h · in 30m · 18:00 · tomorrow 09:00 · once 2026-12-24 09:00
+      <when>, repeating: weekdays 09:00 · daily 18:30 · tue,thu 09:00 · every 4h from 08:00
+
+For the agents (their briefs say when):
+  lpf callback <ticket> "I will … Done when …"   the stove's agent, first: what it will do, in two lines
+  lpf done <ticket> <pr-url|no-pr>… "summary"    the stove's agent: done, a validated draft PR, to tasting
+  lpf say "message"                              the chef: talk to the patron
+`;
+
+const openBrowser = () => spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [URL_BASE], { stdio: 'ignore', detached: true }).unref();
+const git = (...a) => { try { return execFileSync('git', a, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { return null; } };
+
+function die(msg) {
+  console.error(`lpf: ${msg}`);
+  process.exit(1);
+}
+
+async function call(method, p, body) {
+  let res;
+  try {
+    res = await fetch(URL_BASE + p, {
+      method,
+      headers: { 'content-type': 'application/json', 'x-lpf': '1' },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    die(`the kitchen is not open at ${URL_BASE} (start it with: lpf serve)`);
+  }
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) die(out.error || `HTTP ${res.status}`);
+  return out;
+}
+
+function flag(name, dflt) {
+  const i = args.indexOf(`--${name}`);
+  if (i === -1) return dflt;
+  const v = args[i + 1];
+  args.splice(i, 2);
+  return v;
+}
+
+const report = async () => {
+  const [id, ...rest] = args;
+  const prs = rest.filter((a) => /^https?:\/\//.test(a));
+  const text = rest.filter((a) => !/^https?:\/\//.test(a) && a !== 'no-pr').join(' ');
+  if (!id || !rest.length) die('usage: lpf done <ticket> <pr-url|no-pr> [<pr-url> …] "what changed, how you validated it"');
+  await call('POST', '/api/report', { id, kind: 'done', prs, text });
+  console.log('Reported: done. The patron reviews it now. Stop here, and stay: they may talk to you in this terminal.');
+};
+
+// Call and callback: the cook says back what it will do, before it cooks.
+const callback = async () => {
+  const [id, ...rest] = args;
+  const text = rest.join(' ').trim();
+  if (!id || !text) die('usage: lpf callback <ticket> "I will … in … . Done when …"');
+  await call('POST', '/api/report', { id, kind: 'callback', text });
+  console.log('Called back: the patron sees it on the board. Go on with the ticket now; do not wait.');
+};
+
+switch (cmd) {
+  case 'init': {
+    const folder = args.includes('--folder');
+    if (folder) args.splice(args.indexOf('--folder'), 1);
+    const given = flag('base', null);
+    const parallel = Number(flag('parallel', 3));
+    const repo = args[0] && path.resolve(args[0]);
+    // The base: as given, else the remote's default branch, else the branch checked out, else main.
+    const base = given || (repo && !folder && (git('-C', repo, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD')?.replace(/^origin\//, '')
+      || git('-C', repo, 'branch', '--show-current'))) || 'main';
+    if (!repo) die('usage: lpf init <repo>   or   lpf init <folder of repos> --folder');
+    if (folder) {
+      if (!fs.existsSync(repo) || !fs.statSync(repo).isDirectory()) die(`there is no folder ${repo}`);
+    } else {
+      try {
+        execFileSync('git', ['-C', repo, 'rev-parse', '--verify', '-q', base], { stdio: 'ignore' });
+      } catch {
+        die(`${repo} is not a git repository with a branch ${base}. A folder of repositories? Add --folder.`);
+      }
+    }
+    const prev = loadConfig() || {};
+    saveConfig({ ...prev, repo, base: folder ? null : base, folder, parallel });
+    console.log(`The kitchen is set up on ${folder ? `the folder ${repo}` : `${repo} (base ${base})`}, ${parallel} burners.
+   ${folder ? 'Agents start in this folder and make worktrees of their own in the repositories they change'
+    : 'Agents will work in this repository, in worktrees of their own'}, with Claude Code (or opencode: Settings).
+   Config: ${CONFIG}
+
+Next:  lpf serve   then   lpf open`);
+    break;
+  }
+  case 'serve': {
+    const { serve } = await import('../src/server.js');
+    await serve();
+    break;
+  }
+  case 'open':
+    openBrowser();
+    break;
+  case 'doctor': {
+    console.log('What Le Petit Four needs:\n');
+    process.exit(doctorReport(checks(loadConfig() || {})) ? 0 : 1);
+    break;
+  }
+  // Plain lpf: everything from here. The checks, the kitchen set up on this
+  // repository the first time, the kitchen opened, and the board in the browser.
+  case undefined: {
+    let cfg = loadConfig();
+    console.log('Le Petit Four\n');
+    if (!doctorReport(checks(cfg || {}))) die('install what is needed above, then run lpf again.');
+    console.log('');
+    if (await fetch(`${URL_BASE}/api/state`).then((r) => r.ok).catch(() => false)) {
+      console.log(`The kitchen is already open: ${URL_BASE}`);
+      openBrowser();
+      break;
+    }
+    const here = git('rev-parse', '--show-toplevel');
+    if (!cfg) {
+      if (!here) die('run lpf inside a git repository: the kitchen cooks there. (A folder of repositories: lpf init <folder> --folder)');
+      // The base: the remote's default branch, else the branch checked out.
+      const base = git('symbolic-ref', '--short', 'refs/remotes/origin/HEAD')?.replace(/^origin\//, '') || git('branch', '--show-current') || 'main';
+      const harness = firstHarness();
+      cfg = { repo: here, base, folder: false, parallel: 3, ...(harness !== 'claude' ? { harness } : {}) };
+      saveConfig(cfg);
+      console.log(`The kitchen is set up on ${here} (base ${base}), 3 agents at a time, with ${harness === 'claude' ? 'Claude Code' : 'opencode'}.\n   Config: ${CONFIG}\n`);
+    } else if (here && here !== cfg.repo) {
+      console.log(`The kitchen cooks in ${cfg.repo}. To move it here: lpf init ${here}\n`);
+    }
+    // The board opens once the kitchen answers.
+    (async () => {
+      for (let i = 0; i < 60; i++) {
+        if (await fetch(`${URL_BASE}/api/state`).then((r) => r.ok).catch(() => false)) return openBrowser();
+        await new Promise((r) => setTimeout(r, 500));
+      }
+    })();
+    const { serve } = await import('../src/server.js');
+    await serve();
+    break;
+  }
+  case 'list': {
+    const { state, stations } = await call('GET', '/api/state');
+    // --since 7d: the done tickets of the last days too, newest first (for a review of the week).
+    const since = args[args.indexOf('--since') + 1];
+    const days = args.includes('--since') ? Number(String(since).replace(/d$/, '')) : 0;
+    if (args.includes('--since') && !(days > 0)) die('say how far back: --since 7d');
+    for (const st of stations) {
+      const here = state.tasks.filter((t) => t.station === st.id).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+      if (st.id === 'served') {
+        const recent = days ? here.filter((t) => Date.parse(t.servedAt || t.movedAt) > Date.now() - days * 864e5).sort((a, b) => Date.parse(b.servedAt || b.movedAt) - Date.parse(a.servedAt || a.movedAt)) : [];
+        console.log(`${st.name}: ${here.length}${days ? `, ${recent.length} in the last ${days} days` : ''}`);
+        for (const t of recent) console.log(`   ${t.id}  ${t.title}  (${new Date(t.servedAt || t.movedAt).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}${t.rounds ? `, ${t.rounds} round${t.rounds > 1 ? 's' : ''} back` : ''}${t.runs > 1 ? `, started ${t.runs} times` : ''})`);
+        continue;
+      }
+      console.log(`${st.name} (${here.length})`);
+      for (const t of here) console.log(`   ${t.id}  ${t.title}${t.agent ? `  [${t.agent.paused ? 'paused: usage limit' : t.agent.status}]` : ''}${t.needs ? '  (needs you)' : ''}`);
+    }
+    break;
+  }
+  case 'show': {
+    const { task: t, diffstat, card } = await call('GET', `/api/tasks/${(args[0] || '').replace(/^#/, '')}`);
+    console.log(`${t.id}  ${t.title}\nat: ${t.station}${t.ingredients?.length ? `\nwith: ${t.ingredients.join(', ')}` : ''}${t.worktree?.branch ? `\nbranch: ${t.worktree.branch}` : ''}${t.pr ? `\nPR: ${t.pr}` : ''}${t.from ? `\nfollows up on: ${t.from.join(', ')}` : ''}\n\n${t.body}\n`);
+    for (const n of t.notes) console.log(`- ${n.by} (${n.kind}): ${n.text}`);
+    if (card) console.log(`\n--- its tasting card ---\n${card}`);
+    if (diffstat) console.log(`\n${diffstat}`);
+    break;
+  }
+  case 'ticket': {
+    const w = args.indexOf('--with');
+    const ingredients = w === -1 ? [] : String(args[w + 1] || '').split(',').map((x) => x.trim()).filter(Boolean);
+    const grade = ['simple', 'classic', 'exquisite'].find((g) => args.includes(`--${g}`)) || 'simple';
+    const [title, body = ''] = args.filter((a, i) => !/^--(simple|classic|exquisite|with)$/.test(a) && !(w !== -1 && i === w + 1));
+    if (!title) die('usage: lpf ticket "title" ["description"] [--classic|--exquisite] [--with worktree,pr]');
+    const by = process.env.LPF_ROLE || (process.env.LPF_TICKET ? 'cook' : 'patron');
+    const t = await call('POST', '/api/tickets', { title, body, by, grade, ingredients });
+    console.log(`Ticket ${t.id} is on the rail${t.ingredients?.length ? `, with ${t.ingredients.join(', ')}` : ''}: ${t.title}`);
+    break;
+  }
+  case 'tell': {
+    if (args[0] === 'chef') args.shift();
+    await call('POST', '/api/crew/say', { to: 'chef', text: args.join(' ') });
+    console.log('Told the chef.');
+    break;
+  }
+  case 'timers': {
+    const { schedules } = await call('GET', '/api/state');
+    if (!schedules.length) { console.log('No timers yet.'); break; }
+    const when = (iso) => new Date(iso).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    for (const x of schedules) {
+      const does = x.what === 'ticket' ? `puts a ${x.grade || 'simple'} ticket on the rail` : 'tells the chef';
+      console.log(`${x.id}  ${x.title}  [${x.enabled ? 'on' : x.when.kind === 'once' ? 'done' : 'paused'}]${x.missed ? `  MISSED ${when(x.missed.at)}` : ''}\n   ${x.label}: ${does}${x.enabled && x.nextRun ? `; next ${when(x.nextRun)}` : ''}`);
+      if (x.text) console.log(`   ${x.text.replace(/\n/g, '\n   ')}`);
+      if (x.lastRun) console.log(`   last ${when(x.lastRun)}: ${x.lastResult || ''}`);
+    }
+    break;
+  }
+  case 'remind': {
+    const [whenText, ...words] = args;
+    const text = words.join(' ').trim();
+    if (!whenText || !text) die('usage: lpf remind "<when>" "message"   (when: in 2h, 18:00, tomorrow 09:00, weekdays 09:00, …)');
+    let when;
+    try { when = parseWhen(whenText); } catch (e) { die(e.message); }
+    const title = text.length > 60 ? `${text.slice(0, 57)}…` : text;
+    const x = await call('POST', '/api/schedules', { title, what: 'tell', text: `Remind the patron: ${text}`, when, by: process.env.LPF_ROLE || 'patron' });
+    console.log(`Reminder ${x.id} is set for ${new Date(x.nextRun).toLocaleString()}: ${title}`);
+    break;
+  }
+  case 'timer': {
+    const [first, id] = args;
+    if (['run', 'pause', 'resume', 'delete', 'seen'].includes(first)) {
+      if (!id) die(`usage: lpf timer ${first} <timer>`);
+      if (first === 'run') { const x = await call('POST', '/api/schedules/run', { id }); console.log(`Ran ${id}: ${x.lastResult}`); break; }
+      if (first === 'seen') { await call('POST', '/api/schedules/seen', { id }); console.log(`${id} is no longer marked missed.`); break; }
+      if (first === 'delete') { await call('POST', '/api/schedules/delete', { id }); console.log(`Deleted ${id}.`); break; }
+      const { schedules } = await call('GET', '/api/state');
+      const x = schedules.find((s) => s.id === id);
+      if (!x) die(`no timer ${id}`);
+      if (x.enabled !== (first === 'resume')) await call('POST', '/api/schedules/toggle', { id });
+      console.log(`${id} is ${first === 'resume' ? 'on' : 'paused'}.`);
+      break;
+    }
+    const usage = 'usage: lpf timer "<when>" ticket "title" ["description"] [--classic|--exquisite]\n   or: lpf timer "<when>" tell "name" "message"';
+    const grade = ['simple', 'classic', 'exquisite'].find((g) => args.includes(`--${g}`)) || 'simple';
+    const [whenText, what, title, text = ''] = args.filter((a) => !/^--(simple|classic|exquisite)$/.test(a));
+    if (!['ticket', 'tell'].includes(what) || !title) die(usage);
+    let when;
+    try { when = parseWhen(whenText); } catch (e) { die(e.message); }
+    const by = process.env.LPF_ROLE || 'patron';
+    const x = await call('POST', '/api/schedules', { title, what, text, grade, when, by });
+    console.log(`Timer ${x.id} is set: ${x.title}. Next: ${x.nextRun ? new Date(x.nextRun).toLocaleString() : 'never'}.`);
+    break;
+  }
+  case 'say':
+  {
+    // lpf say "message" --choices "answer one" "answer two": a question with its answers as buttons.
+    const at = args.indexOf('--choices');
+    const text = (at < 0 ? args : args.slice(0, at)).join(' ');
+    const choices = at < 0 ? undefined : args.slice(at + 1);
+    await call('POST', '/api/crew/reply', { from: process.env.LPF_ROLE || 'chef', text, choices });
+  }
+    console.log('The patron will see it.');
+    break;
+  case 'done':
+    await report();
+    break;
+  case 'callback':
+    await callback();
+    break;
+  default:
+    process.stdout.write(USAGE);
+    if (cmd && cmd !== '--help' && cmd !== '-h') process.exit(1);
+}
