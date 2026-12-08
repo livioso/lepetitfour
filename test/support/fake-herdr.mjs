@@ -56,6 +56,8 @@ switch (cmd) {
     break;
   case 'agent start': s.agents[args[2]] = s.startStatus || 'idle'; ok(); break;
   case 'agent prompt': case 'agent send-keys': ok(); break;
+  // A test agent has no screen to attach to: say so, and stay open as attach does.
+  case 'agent attach': try { fs.rmdirSync(lock); } catch {} process.stdout.write('A test agent: there is no live terminal behind it.\r\n'); setInterval(() => {}, 1 << 30); break;
   case 'agent read': process.stdout.write(s.screen ?? `the screen of ${args[2]}\n`); done(0); break;
   default: fail('unknown', `the fake herdr does not know: ${args.join(' ')}`);
 }

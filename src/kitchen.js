@@ -18,6 +18,7 @@ import { HARNESSES, harness, startArgs } from './harness.js';
 import os from 'node:os';
 import { randomBytes, createHash } from 'node:crypto';
 import { LPF, URL_BASE } from './paths.js';
+import { changes } from './changes.js';
 
 // What every agent's pane gets: where the kitchen is, and lpf on its PATH, so
 // an agent can call it by name.
@@ -721,22 +722,13 @@ export class Kitchen {
   async detail(id) {
     const t = this.must(id);
     const out = { task: t };
-    // The changes: from the worktree, or, once it is gone, from its branch in the repository.
-    const here = t.worktree?.path && fs.existsSync(t.worktree.path);
-    const branch = t.worktree?.branch;
-    const gitDir = here ? t.worktree.path : this.cfg.repo;
-    const tip = here ? 'HEAD' : branch;
-    const known = here || (branch && (await run('git', ['-C', gitDir, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])).ok);
-    if (known) {
-      const range = `${this.cfg.base}...${tip}`;
-      const [stat, diff, log] = await Promise.all([
-        run('git', ['-C', gitDir, 'diff', '--stat', range]),
-        run('git', ['-C', gitDir, 'diff', range]),
-        run('git', ['-C', gitDir, 'log', '--oneline', `${this.cfg.base}..${tip}`]),
-      ]);
-      out.diffstat = stat.out?.trim() || '';
-      out.diff = (diff.out || '').slice(0, 400_000);
-      out.commits = log.out?.trim() || '';
+    // The changes: from the worktree as it is now (uncommitted too), or, once
+    // it is gone, from its branch in the repository.
+    const c = !this.cfg.folder && t.worktree ? await changes({ worktree: t.worktree.path, repo: this.cfg.repo, branch: t.worktree.branch, base: this.cfg.base }) : null;
+    if (c) {
+      Object.assign(out, c);
+      // The short form older boards read: a line per file, and a total.
+      out.diffstat = c.files.length ? `${c.files.map((f) => ` ${f.file} | ${f.binary ? 'Bin' : `${f.add + f.del} ${'+'.repeat(Math.min(f.add, 30))}${'-'.repeat(Math.min(f.del, 30))}`}`).join('\n')}\n ${c.files.length} file${c.files.length > 1 ? 's' : ''} changed` : '';
     }
     if (t.agent?.name) out.screen = await H.read(t.agent.name, 40);
     // The tasting card the cook wrote, and the pictures beside it.

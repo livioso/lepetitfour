@@ -183,23 +183,56 @@ const reviewText = (list, overall, id) => [
   overall.trim(),
 ].filter(Boolean).join('\n\n');
 
-function diffHtml(diff, id) {
-  if (!diff) return '<div class="empty">No changes yet.</div>';
+// Which files the patron has looked at, per ticket (in this browser), and
+// which are folded. A file that changes again is unviewed: its key is its size.
+const viewedOf = (id) => { try { return JSON.parse(localStorage.getItem(`lpf-viewed-${id}`)) || {}; } catch { return {}; } };
+const folded = new Map(); // ticket id -> Map of file -> folded by hand (true) or unfolded (false)
+const fileKey = (f) => `${f.add}/${f.del}`;
+const STATUS = { added: ['A', 'new'], deleted: ['D', 'deleted'], renamed: ['R', 'renamed'], modified: ['M', 'changed'] };
+
+// The diff, a section per file: its header (fold, name, counts, viewed) stays
+// at the top while its lines scroll. Each line has its old and new number, and
+// with id a + to comment on it.
+function diffHtml(diff, id, files = []) {
+  if (!diff && !files.length) return '<div class="empty">No changes yet.</div>';
   const list = id ? comments(id) : [];
-  let file = '', oldN = 0, newN = 0;
-  return diff.split('\n').map((l) => {
-    if (l.startsWith('diff --git')) { file = l.replace(/^diff --git a\/(\S+) b\/.*/, '$1'); return `<div class="file">${esc(file)}</div>`; }
-    if (/^(index |\+\+\+ |--- |new file|deleted file|similarity|rename |old mode|new mode|Binary )/.test(l)) return '';
-    const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(l);
-    if (h) { oldN = +h[1]; newN = +h[2]; return `<div class="hunk"><span class="no"></span>${esc(l)}</div>`; }
-    if (l === '' || l.startsWith('\\')) return '';
+  const info = new Map(files.map((f) => [f.file, f]));
+  const viewed = id ? viewedOf(id) : {};
+  const fold = folded.get(id) || new Map();
+  const parts = [];
+  let cur = null, oldN = 0, newN = 0;
+  for (const l of diff.split('\n')) {
+    const m = /^diff --git a\/(.+?) b\/(.+)$/.exec(l);
+    if (m) { cur = { file: m[2], lines: [] }; parts.push(cur); continue; }
+    if (!cur || /^(index |\+\+\+ |--- |new file|deleted file|similarity|rename |old mode|new mode|Binary |dissimilarity)/.test(l)) continue;
+    const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(l);
+    if (h) { oldN = +h[1]; newN = +h[2]; cur.lines.push(`<div class="hunk"><span class="no"></span><span class="no"></span><span class="code">${esc(h[3].trim() ? `⋯ ${h[3].trim()}` : '⋯')}</span></div>`); continue; }
+    if (l === '' || l.startsWith('\\')) continue;
     const kind = l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : '';
-    const line = kind === 'del' ? oldN : newN;
+    const o = kind === 'add' ? '' : oldN, n = kind === 'del' ? '' : newN;
+    const line = kind === 'del' ? oldN : newN, side = kind === 'del' ? '-' : '+';
     if (kind !== 'add') oldN++;
     if (kind !== 'del') newN++;
-    const at = list.map((c, i) => [c, i]).filter(([c]) => c.file === file && c.line === line && c.side === (kind === 'del' ? '-' : '+'));
-    return `<div class="ln ${kind}"${id ? ` data-line="${line}" data-file="${esc(file)}" data-side="${kind === 'del' ? '-' : '+'}"` : ''}><span class="no">${line}</span>${id ? '<button class="cmt" title="Comment on this line">+</button>' : ''}${esc(l) || ' '}</div>`
-      + at.map(([c, i]) => commentHtml(c, i)).join('');
+    const at = list.map((c, i) => [c, i]).filter(([c]) => c.file === cur.file && c.line === line && c.side === side);
+    cur.lines.push(`<div class="ln ${kind}"${id ? ` data-line="${line}" data-file="${esc(cur.file)}" data-side="${side}"` : ''}><span class="no">${o}</span><span class="no">${n}</span>${id ? '<button class="cmt" title="Comment on this line">+</button>' : ''}<span class="code">${esc(l.slice(1)) || ' '}</span></div>`
+      + at.map(([c, i]) => commentHtml(c, i)).join(''));
+  }
+  // Files with no lines to show (binary, too big, only listed) still get their header.
+  for (const f of files) if (!parts.some((x) => x.file === f.file)) parts.push({ file: f.file, lines: [`<div class="empty">${f.binary ? 'A binary file.' : f.status === 'deleted' ? 'Deleted.' : 'Too big to show here.'}</div>`] });
+  return parts.map(({ file, lines }) => {
+    const f = info.get(file) || {};
+    const seen = viewed[file] === fileKey(f);
+    const shut = fold.has(file) ? fold.get(file) : seen;
+    const [letter, word] = STATUS[f.status] || STATUS.modified;
+    const n = list.filter((c) => c.file === file).length;
+    return `<section class="dfile${shut ? ' shut' : ''}" data-dfile="${esc(file)}">
+      <header class="dhead"><button class="fold" data-fold="${esc(file)}" title="${shut ? 'Show' : 'Hide'} its changes">${shut ? '▸' : '▾'}</button>
+        <span class="st st-${esc(f.status || 'modified')}" title="${word}">${letter}</span><span class="path">${esc(file)}</span>
+        ${f.uncommitted ? '<span class="pill soft" title="Changed in the worktree, not committed yet">not committed</span>' : ''}
+        ${n ? `<span class="pill">${n} comment${n > 1 ? 's' : ''}</span>` : ''}
+        <span class="counts">${f.add ? `<b class="plus">+${f.add}</b>` : ''}${f.del ? ` <b class="minus">−${f.del}</b>` : ''}</span>
+        ${id ? `<label class="viewed"><input type="checkbox" data-viewed="${esc(file)}" data-key="${fileKey(f)}"${seen ? ' checked' : ''}> Viewed</label>` : ''}</header>
+      <div class="dbody">${lines.join('')}</div></section>`;
   }).join('');
 }
 
@@ -275,15 +308,38 @@ function dishHtml(t, d) {
 </section>`;
 }
 
-// The changes: commits, the files (each jumps to its diff), and the diff.
+// The changes: what changed, file by file, to read and comment on. While the
+// agent works they are live (its uncommitted edits too); comments go to it.
+const reviewNote = new Map(); // ticket id -> what the patron writes to go with the comments (kept across redraws)
+const canReview = (t) => ['stove', 'tasting'].includes(t.station);
+const agentHears = (t) => !!t.agent?.name && !['starting', 'gone'].includes(t.agent.status);
 function changesHtml(t, d) {
   if (!d) return '<div class="empty">Loading…</div>';
-  if (d.diff === undefined) return '<div class="empty">No changes on its branch yet.</div>';
-  const files = (d.diffstat || '').split('\n').slice(0, -1).map((l) => /^\s*(\S+)\s+\|\s+(.*)$/.exec(l)).filter(Boolean);
-  return `${d.commits ? `<pre class="stat">${esc(d.commits)}</pre>` : ''}
-    ${files.length ? `<ul class="files">${files.map(([, f, n]) => `<li><a href="#" data-jump="${esc(f)}">${esc(f)}</a> <span class="muted">${esc(n)}</span></li>`).join('')}</ul>` : ''}
-    <div class="diff${t.station === 'tasting' ? ' review' : ''}">${diffHtml(d.diff, t.station === 'tasting' ? t.id : null)}</div>
-    ${t.worktree?.branch ? `<p class="muted small">Branch <code>${esc(t.worktree.branch)}</code>${t.worktree.path ? ` · worktree <code>${esc(t.worktree.path)}</code>` : ''}</p>` : ''}`;
+  const files = d.files || [];
+  if (!files.length && !d.diff) return `<div class="empty">${t.station === 'stove' ? 'No changes yet: they show here as the agent writes them.' : 'No changes on its branch.'}</div>`;
+  const id = canReview(t) ? t.id : null;
+  const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
+  const viewed = viewedOf(t.id), seen = files.filter((f) => viewed[f.file] === fileKey(f)).length;
+  const n = comments(t.id).length, many = `${n} comment${n > 1 ? 's' : ''}`;
+  const nCommits = d.commits ? d.commits.split('\n').length : 0;
+  const send = !id || !n ? '' : agentHears(t)
+    ? `<div class="review-send"><textarea rows="2" data-review-note="${t.id}" placeholder="Anything to say with them? (optional)">${esc(reviewNote.get(t.id) || '')}</textarea><button class="btn primary small" data-act="send-review" data-id="${t.id}">Send ${many} to the agent</button></div>`
+    : `<p class="muted small">${many} drafted. Its agent has stopped: Follow up sends them with a new order.</p>`;
+  return `<div class="changes">
+    <div class="changes-head"><b>${files.length} file${files.length === 1 ? '' : 's'}</b> <b class="plus">+${add}</b> <b class="minus">−${del}</b>
+      ${d.uncommitted && t.station === 'stove' ? '<span class="pill now" title="The worktree as it is now, with what the agent has not committed yet">live</span>' : ''}
+      ${id ? `<span class="muted small">${seen} of ${files.length} viewed</span>` : ''}
+      ${id && n && agentHears(t) ? `<a href="#" class="small" data-jump-send="${t.id}">${many} drafted: send ↓</a>` : ''}
+      <span class="grow"></span>
+      <button class="btn small ghost" data-act="fold-all" data-id="${t.id}">Fold all</button><button class="btn small ghost" data-act="unfold-all" data-id="${t.id}">Unfold all</button></div>
+    ${nCommits ? `<details class="commits"><summary>${nCommits} commit${nCommits > 1 ? 's' : ''}</summary><pre class="stat">${esc(d.commits)}</pre></details>` : ''}
+    <ul class="files">${files.map((f) => `<li><span class="st st-${esc(f.status)}">${(STATUS[f.status] || STATUS.modified)[0]}</span> <a href="#" data-jump="${esc(f.file)}"${viewed[f.file] === fileKey(f) ? ' class="seen"' : ''}>${esc(f.file)}</a> <span class="counts">${f.add ? `<b class="plus">+${f.add}</b>` : ''}${f.del ? ` <b class="minus">−${f.del}</b>` : ''}</span></li>`).join('')}</ul>
+    ${id ? `<p class="muted small hint">Hover a line and press <b>+</b> to comment on it.${agentHears(t) ? ' Your comments go to the agent together, when you send them.' : ''}</p>` : ''}
+    <div class="diff${id ? ' review' : ''}">${diffHtml(d.diff || '', id, files)}</div>
+    ${d.cut ? '<p class="muted small">The diff is long: the rest is cut here. The list of files above has them all.</p>' : ''}
+    ${send}
+    ${t.worktree?.branch ? `<p class="muted small">Branch <code>${esc(t.worktree.branch)}</code>${t.worktree.path ? ` · worktree <code>${esc(t.worktree.path)}</code>` : ''}</p>` : ''}
+  </div>`;
 }
 
 // At tasting and served, a ticket is read in tabs: card, changes, terminal, the order.
@@ -1034,13 +1090,27 @@ document.addEventListener('click', async (e) => {
   const tabBtn = e.target.closest('[data-tab]');
   if (tabBtn) { e.preventDefault(); tabOf.set(tabBtn.dataset.id, tabBtn.dataset.tab); return go('kitchen', tabBtn.dataset.id); }
   const jump = e.target.closest('[data-jump]');
-  if (jump) { e.preventDefault(); return [...document.querySelectorAll('.diff .file')].find((x) => x.textContent === jump.dataset.jump)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  const sectionOf = (file) => [...document.querySelectorAll('[data-dfile]')].find((x) => x.dataset.dfile === file);
+  const setFold = (file, shut) => { const id = $('#detail').dataset.for, m = folded.get(id) || new Map(); m.set(file, shut); folded.set(id, m); };
+  if (jump) {
+    e.preventDefault();
+    if (sectionOf(jump.dataset.jump)?.classList.contains('shut')) { setFold(jump.dataset.jump, false); render(); }
+    return requestAnimationFrame(() => sectionOf(jump.dataset.jump)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  }
+  const toSend = e.target.closest('[data-jump-send]');
+  if (toSend) { e.preventDefault(); const ta = document.querySelector('.review-send textarea'); ta?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return ta?.focus(); }
+  const fold = e.target.closest('[data-fold]');
+  if (fold) { setFold(fold.dataset.fold, !fold.closest('.dfile').classList.contains('shut')); return render(); }
   const act = e.target.closest('[data-act]');
   if (act) {
     e.stopPropagation();
     const id = act.dataset.id, A = act.dataset.act;
     const box = act.closest('.ask-box, .full');
     if (A === 'new-ticket') return openTicket();
+    if (A === 'fold-all' || A === 'unfold-all') {
+      folded.set(id, new Map([...document.querySelectorAll('[data-dfile]')].map((x) => [x.dataset.dfile, A === 'fold-all'])));
+      return render();
+    }
     if (A === 'keys') return toggleKeys();
     if (A === 'choose') { act.disabled = true; return post('/api/crew/say', { to: act.dataset.to || 'chef', text: act.dataset.text }); }
     if (A === 'needs-filter') { needsOnly = !needsOnly; showOnly = null; return go('kitchen', route.id); }
@@ -1084,6 +1154,15 @@ document.addEventListener('click', async (e) => {
     if (A === 'close-detail') return go(route.view);
     act.disabled = true;
     try {
+      if (A === 'send-review') {
+        const list = comments(id);
+        if (!list.length) return toast('No comments to send.');
+        await post(`/api/tasks/${id}/feedback`, { words: reviewText(list, reviewNote.get(id) || '', id) });
+        reviewNote.delete(id);
+        localStorage.removeItem(`lpf-review-${id}`);
+        render();
+        return toast(`Sent ${list.length} comment${list.length > 1 ? 's' : ''} to the agent.`);
+      }
       if (A === 'feedback') {
         const ta = act.closest('.feedback').querySelector('textarea');
         const was = K.state.tasks.find((x) => x.id === id)?.station;
@@ -1208,7 +1287,7 @@ document.addEventListener('click', (e) => {
   const plus = e.target.closest('.diff.review .cmt');
   if (plus) {
     const ln = plus.closest('.ln'), id = reviewIdOf(ln);
-    return openPop(ln, id, { file: ln.dataset.file, line: Number(ln.dataset.line), side: ln.dataset.side, code: ln.textContent.slice(ln.querySelector('.no').textContent.length + 1) });
+    return openPop(ln, id, { file: ln.dataset.file, line: Number(ln.dataset.line), side: ln.dataset.side, code: ln.querySelector('.code')?.textContent ?? '' });
   }
   const img = e.target.closest('.dish.reviewing img');
   if (img && !e.target.closest('.diagram')) {
@@ -1286,6 +1365,18 @@ function nameOrder(ta, id) {
 }
 const mentionField = (el) => el?.matches?.(Object.keys(MENTION).join(', ')) && el;
 document.addEventListener('input', (e) => { if (mentionField(e.target)) showMentions(e.target); });
+// What goes with the review comments: kept while the diff is drawn again.
+document.addEventListener('input', (e) => { const id = e.target.dataset?.reviewNote; if (id) reviewNote.set(id, e.target.value); });
+// A file marked viewed folds away; changed again, it is unviewed by itself (its key is its size).
+document.addEventListener('change', (e) => {
+  const file = e.target.dataset?.viewed;
+  if (file === undefined) return;
+  const id = $('#detail').dataset.for, v = viewedOf(id);
+  if (e.target.checked) v[file] = e.target.dataset.key; else delete v[file];
+  localStorage.setItem(`lpf-viewed-${id}`, JSON.stringify(v));
+  folded.get(id)?.delete(file);
+  render();
+});
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-mention]');
   if (b) nameOrder($(Object.keys(MENTION).find((sel) => $(MENTION[sel]).contains(b))), b.dataset.mention);
