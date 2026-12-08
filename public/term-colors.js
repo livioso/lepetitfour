@@ -2,10 +2,10 @@
 // how the mouse goes to the agent. Pure functions, no page needed: the board
 // (app.js) uses them, and the tests (test/term-colors.test.js) check them.
 
-// The kitchen's light paper, with the 16 colours darkened to read on it (any agent, any harness).
+// The kitchen's light paper, with the 16 colours darkened to read on it, each 4.5:1 or more (any agent, any harness).
 export const TERM_THEME = { background: '#FFFDF9', foreground: '#2F2A24', cursor: '#C2773A', cursorAccent: '#FFFDF9', selectionBackground: '#F6E6D6',
-  black: '#2F2A24', red: '#B8432B', green: '#3F7A31', yellow: '#9A6A0B', blue: '#3A5C93', magenta: '#8A4A8C', cyan: '#2C7A7B', white: '#8C8073',
-  brightBlack: '#6E655A', brightRed: '#D0553A', brightGreen: '#4B8B3B', brightYellow: '#B07D12', brightBlue: '#46689E', brightMagenta: '#9C5AA0', brightCyan: '#358E8F', brightWhite: '#6E655A' };
+  black: '#2F2A24', red: '#B8432B', green: '#3F7A31', yellow: '#9A6A0B', blue: '#3A5C93', magenta: '#8A4A8C', cyan: '#2C7A7B', white: '#7D7266',
+  brightBlack: '#6E655A', brightRed: '#C14F36', brightGreen: '#468137', brightYellow: '#976B0F', brightBlue: '#46689E', brightMagenta: '#9C5AA0', brightCyan: '#2F7E7F', brightWhite: '#6E655A' };
 
 // Agents pick their colours for a dark terminal or a light one. On the kitchen's
 // paper, any text colour too faint to read is darkened (WCAG 4.5:1). An agent made

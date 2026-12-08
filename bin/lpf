@@ -11,12 +11,14 @@ import { parseWhen } from '../src/schedule.js';
 import { checks, report as doctorReport, firstHarness } from '../src/doctor.js';
 
 const [cmd, ...args] = process.argv.slice(2);
+const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 const USAGE = `lpf: Le Petit Four, a small kitchen of coding agents on herdr
 
 For the patron:
   lpf                                            in a repository: check, set up, open the kitchen and the board
   lpf doctor                                     what the kitchen needs on this machine, and how to get it
+  lpf --version                                  which Le Petit Four this is
   lpf init <repo> [--base <branch>] [--parallel 3]   set up the kitchen on one git repository
   lpf serve                                      open the kitchen (keep it running)
   lpf open                                       open the board in your browser
@@ -92,6 +94,9 @@ const callback = async () => {
 };
 
 switch (cmd) {
+  case '--version': case '-v': case 'version':
+    console.log(`lpf ${VERSION}`);
+    break;
   case 'init': {
     const folder = args.includes('--folder');
     if (folder) args.splice(args.indexOf('--folder'), 1);

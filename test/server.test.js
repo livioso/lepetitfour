@@ -60,6 +60,7 @@ describe('the snapshot', () => {
     assert.equal(s.kitchen.repo, k.repo);
     assert.equal(s.kitchen.base, 'main');
     assert.equal(s.kitchen.parallel, 12);
+    assert.equal(s.kitchen.chef, false, 'a test kitchen has no chef: the board offers none');
     assert.deepEqual(s.kitchen.grades, { simple: 'haiku', classic: 'sonnet', exquisite: 'opus' });
     assert.equal(s.kitchen.harness, 'Claude Code');
     assert.equal(s.kitchen.patron, 'tester');

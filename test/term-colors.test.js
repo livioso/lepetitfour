@@ -57,14 +57,10 @@ describe('the basics', () => {
     assert.ok(contrast(INK, PAPER) > 12);
   });
   const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-  test('the normal colours read on the paper (4.5:1); white is the muted grey', () => {
-    for (const name of ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'brightBlack', 'brightBlue', 'brightMagenta', 'brightWhite', 'foreground']) {
-      assert.ok(contrast(hex(TERM_THEME[name]), PAPER) >= 4.5, `${name} ${TERM_THEME[name]}`);
-    }
-  });
-  test('no colour of the 16 is fainter than 3.5:1 on the paper', () => {
+  test('the text and all 16 colours read on the paper (4.5:1), the bright ones too', () => {
+    assert.ok(contrast(hex(TERM_THEME.foreground), PAPER) >= 4.5, 'foreground');
     for (const name of ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white']) {
-      for (const n of [name, `bright${name[0].toUpperCase()}${name.slice(1)}`]) assert.ok(contrast(hex(TERM_THEME[n]), PAPER) >= 3.5, `${n} ${TERM_THEME[n]}`);
+      for (const n of [name, `bright${name[0].toUpperCase()}${name.slice(1)}`]) assert.ok(contrast(hex(TERM_THEME[n]), PAPER) >= 4.5, `${n} ${TERM_THEME[n]}`);
     }
   });
 });

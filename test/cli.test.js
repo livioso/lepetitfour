@@ -3,7 +3,8 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { startKitchen, ticketAt, tmp, gitRepo, freePort } from './support/kitchen.mjs';
+import { execFileSync } from 'node:child_process';
+import { startKitchen, ticketAt, tmp, gitRepo, freePort, ROOT, LPF } from './support/kitchen.mjs';
 
 let k;
 before(async () => {
@@ -18,6 +19,11 @@ after(async () => { await k?.stop(); });
 
 const lpf = (...args) => k.lpf(args);
 const idOf = (out) => out.match(/order-[0-9a-f]{5}|timer-[0-9a-f]{5}/)[0];
+
+test('lpf --version, -v and version say which Le Petit Four this is', async () => {
+  const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  for (const a of ['--version', '-v', 'version']) assert.equal(execFileSync(process.execPath, [LPF, a], { encoding: 'utf8' }).trim(), `lpf ${version}`);
+});
 
 describe('tickets', () => {
   test('lpf ticket: simple, no ingredients, by the patron', async () => {

@@ -93,6 +93,10 @@ code { font: 12px var(--mono); background: var(--steel); padding: 1px 5px; borde
 .pane { flex: 1; min-width: 0; overflow-y: auto; display: flex; flex-direction: column; }
 .pane-head { padding: 16px 24px 12px; border-bottom: 1px solid var(--line); background: var(--paper); display: flex; gap: 12px; align-items: center; }
 .pane-head h2 { font-size: 19px; }
+.first-order { margin: 0 0 18px; padding: 22px 24px; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
+.first-order h2 { font: 500 22px var(--serif); margin: 0 0 6px; }
+.first-order p { margin: 0 0 14px; color: var(--muted); }
+.first-order p:last-child { margin: 0; }
 .empty-pane { margin: auto; text-align: center; color: var(--muted); padding: 40px; }
 .empty-pane .big { font: 300 32px var(--serif); display: block; margin-bottom: 6px; color: #cdbfab; }
 

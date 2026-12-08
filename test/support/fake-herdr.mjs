@@ -28,6 +28,13 @@ const fail = (code, message) => { process.stderr.write(JSON.stringify({ error: {
 if (args[0] === '--version') { process.stdout.write('herdr 0.9.5\n'); done(0); }
 if (cmd === 'status server') { process.stdout.write(s.down ? 'status: stopped\n' : 'status: running\nversion: 0.9.5\n'); done(0); }
 if (s.fail.includes(cmd)) fail('test', `${cmd} failed (test)`);
+// Fails, but only after a while (ms), as a slow start that gives up: others go on meanwhile.
+if (s.failAfter?.[cmd]) {
+  try { fs.rmdirSync(lock); } catch {}
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s.failAfter[cmd]);
+  process.stderr.write(JSON.stringify({ error: { code: 'test', message: `${cmd} failed (test)` } }));
+  process.exit(1);
+}
 
 switch (cmd) {
   case 'workspace create': {

@@ -32,6 +32,12 @@ describe('the board', { skip, concurrency: false }, () => {
     assert.match(text, /Done/);
   });
 
+  test('an empty kitchen says where to begin: the first order (no chef here, so no chef link)', async () => {
+    assert.match(await p.text('.first-order'), /What should it cook first\?/);
+    assert.ok(await shown(p, '.first-order [data-act=new-ticket]'));
+    assert.equal(await p.eval('!!document.querySelector(".first-order a[href=\'#/chef\']")'), false);
+  });
+
   test('the new order form opens on step 1, What', async () => {
     await p.click('[data-act=new-ticket]');
     await p.until('document.querySelector("#new-ticket").open', 'the form to open');
@@ -97,6 +103,10 @@ describe('the board', { skip, concurrency: false }, () => {
     assert.equal(t.grade, 'classic');
     assert.equal(t.title, 'Fix the **login** page');
     await p.until(`!!document.querySelector('#board tr[data-open="${t.id}"]')`, 'its row');
+  });
+
+  test('with an order on the board, where to begin is gone', async () => {
+    await p.until('!document.querySelector(".first-order")', 'the welcome to leave');
   });
 
   test('opened again, the form starts fresh', async () => {

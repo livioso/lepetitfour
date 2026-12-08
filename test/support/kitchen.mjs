@@ -50,7 +50,7 @@ export async function until(fn, { timeout = 8000, every = 50, what = 'the condit
   throw new Error(`timed out waiting for ${what}${last instanceof Error ? `: ${last.message}` : ''}`);
 }
 
-export async function startKitchen({ config = {}, herdr = {}, gh = {}, env: extraEnv = {} } = {}) {
+export async function startKitchen({ config = {}, herdr = {}, gh = {}, env: extraEnv = {}, state } = {}) {
   const dir = tmp('lpf-kitchen');
   const home = path.join(dir, 'home');
   const repo = gitRepo(path.join(dir, 'repo'));
@@ -67,6 +67,8 @@ export async function startKitchen({ config = {}, herdr = {}, gh = {}, env: extr
   fs.writeFileSync(ghLog, '');
   const cfg = { repo, base: 'main', folder: false, parallel: 2, chef: false, startDelay: 0, patron: 'tester', ...config };
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify(cfg, null, 2));
+  // A kitchen from before: its state, imported on start as an old state.json is.
+  if (state) fs.writeFileSync(path.join(home, 'state.json'), JSON.stringify(state));
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, LPF_HOME: home, LPF_PORT: String(port), LPF_URL: `http://127.0.0.1:${port}`,
     FAKE_HERDR_STATE: stateFile, FAKE_HERDR_LOG: logFile, FAKE_GH_STATE: ghFile, FAKE_GH_LOG: ghLog, ...extraEnv };
   const proc = spawn(process.execPath, [LPF, 'serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -107,8 +109,9 @@ export async function startKitchen({ config = {}, herdr = {}, gh = {}, env: extr
     },
     async stop() {
       if (proc.exitCode === null) { proc.kill(); await new Promise((r) => proc.once('exit', r)); }
-      // What it started (git, herdr calls) may still be writing for a moment: retry.
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      // What it started (git, herdr calls) may still be writing for a while: retry,
+      // and a temp folder left behind is not a failed test.
+      try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 }); } catch {}
     },
   };
   await until(async () => (await fetch(`${url}/api/state`)).ok, { timeout: 15000, what: `the kitchen to open (${output})` });

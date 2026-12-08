@@ -94,6 +94,8 @@ export class Kitchen {
     // There is no trash any more: what was discarded is done.
     for (const t of this.s.tasks) if (t.station === 'discarded') { t.station = 'served'; t.servedAt = t.discardedAt || t.movedAt; }
     for (const t of this.s.tasks) if (!STATION[t.station]) { t.station = 'tasting'; t.agent = null; t.needs = null; }
+    // A start that failed after its ticket moved on left "could not start" on it: only the stove waits for a start.
+    for (const t of this.s.tasks) if (t.station !== 'stove' && t.needs?.kind === 'error') t.needs = null;
     this.lastScreenCheck = new Map();
     fs.mkdirSync(path.join(HOME, 'briefs'), { recursive: true });
     fs.mkdirSync(path.join(HOME, 'files'), { recursive: true });
@@ -426,8 +428,10 @@ export class Kitchen {
       this.startStove(t)
         .catch(async (e) => {
           // Its workspace (or tab) is closed: a failed start leaves nothing open in herdr.
-          await this.stopAgent(t).catch(() => { t.agent = null; });
-          t.needs = { kind: 'error', text: 'The cook could not start.', detail: e.message, at: now() };
+          await this.stopAgent(t).catch(() => {});
+          t.agent = null;
+          // Moved on while it started (Done, Later, back to the queue): nothing waits for the patron.
+          if (t.station === 'stove') t.needs = { kind: 'error', text: 'The cook could not start.', detail: e.message, at: now() };
           this.store.save(`could not start a line cook on ${t.id}`);
         })
         .finally(() => this.starting.delete(t.id));

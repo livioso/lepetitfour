@@ -806,7 +806,12 @@ function renderKitchen() {
     : showOnly === 'done' ? ids((t) => t.station === 'served')
     : showOnly ? new Set() : null;
   const none = showOnly && showOnly !== 'scheduled' && !only.size;
-  if (!dragging) $('#board').innerHTML = needsOnly && !needs ? UP_TO_DATE : none ? `<div class="empty-pane">Nothing ${showOnly} now.</div>` : listHtml(only);
+  // A new kitchen, no ticket yet: where to begin, above the empty line.
+  const first = !K.state.tasks.length && !needsOnly && !showOnly
+    ? `<div class="first-order"><h2>The kitchen is open. What should it cook first?</h2>
+      <p>Write an order in a sentence or two. An agent takes it and brings it back for your review.</p>
+      <p><button class="btn primary" data-act="new-ticket">Write the first order<kbd class="k">N</kbd></button>${K.kitchen.chef ? ' <a class="btn" href="#/chef">Or ask the chef</a>' : ''}</p></div>` : '';
+  if (!dragging) $('#board').innerHTML = needsOnly && !needs ? UP_TO_DATE : none ? `<div class="empty-pane">Nothing ${showOnly} now.</div>` : first + listHtml(only);
   renderDrawer();
 }
 

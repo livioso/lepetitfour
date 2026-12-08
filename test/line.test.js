@@ -73,6 +73,30 @@ describe('the line', { concurrency: true }, () => {
     assert.equal(c.needs, null);
   }));
 
+  test('Done while it starts, then the start fails: it stays done, and nothing waits for the patron', () => kitchen({ herdr: { failAfter: { 'agent start': 1500 } } }, async (k) => {
+    const a = await order(k, 'moved on');
+    await until(async () => (await k.task(a.id)).agent?.status === 'starting', { what: 'starting' });
+    await k.post(`/api/tasks/${a.id}/served`);
+    // The start gives up 1.5 s in, after the move.
+    await until(async () => k.called('agent', 'start').length, { what: 'the start' });
+    await new Promise((r) => setTimeout(r, 2500));
+    const t = await k.task(a.id);
+    assert.equal(t.station, 'served');
+    assert.equal(t.needs, null, 'no "could not start" on a done ticket');
+    assert.equal(t.agent, null);
+  }));
+
+  test('a done ticket left with "could not start" (by an older kitchen) is cleared on start; one on the stove keeps it', () => kitchen({
+    config: { parallel: 1 },
+    state: { seq: 3, nextTicket: 3, chat: [], crew: {}, tasks: [
+      { id: 'order-0d0e1', title: 'done', station: 'served', notes: [], needs: { kind: 'error', text: 'The cook could not start.' }, agent: null },
+      { id: 'order-0d0e2', title: 'stove', station: 'stove', notes: [], needs: { kind: 'error', text: 'The cook could not start.' }, agent: null },
+    ] },
+  }, async (k) => {
+    assert.equal((await k.task('order-0d0e1')).needs, null);
+    assert.equal((await k.task('order-0d0e2')).needs?.kind, 'error');
+  }));
+
   test('herdr says the agent rests: the board says so, with since when', () => kitchen({}, async (k) => {
     const a = await order(k, 'rest');
     const t = await until(async () => { const x = await k.task(a.id); return x.agent?.status === 'idle' && x; }, { ...WATCH, what: 'idle' });
