@@ -153,6 +153,20 @@ describe('the board', { skip, concurrency: false }, () => {
     await p.until(`(() => { const r = document.querySelector('#board tr[data-open="${t.id}"]'); return r?.closest('tbody')?.querySelector('tr.group th')?.textContent.trim().startsWith('Done'); })()`, 'the row under Done');
   });
 
+  test('installable as an app: Chrome finds no reason not to, and the icons are there', async () => {
+    const { installabilityErrors } = await p.send('Page.getInstallabilityErrors');
+    assert.deepEqual(installabilityErrors, []);
+    const { url, errors, data } = await p.send('Page.getAppManifest');
+    assert.match(url, /\/manifest\.webmanifest$/);
+    assert.deepEqual(errors, []);
+    assert.equal(JSON.parse(data).display, 'standalone');
+    for (const f of ['manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png', 'icon.svg']) {
+      const r = await fetch(`${k.url}/${f}`);
+      assert.equal(r.status, 200, f);
+    }
+    assert.equal((await fetch(`${k.url}/manifest.webmanifest`)).headers.get('content-type'), 'application/manifest+json');
+  });
+
   test('no errors along the way', () => {
     assert.deepEqual(p.errors, []);
   });
