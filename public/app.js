@@ -42,6 +42,7 @@ let showOnly = null; // or one count of the summary line: scheduled, working, qu
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const MOD = MAC ? '⌘' : 'Ctrl ';
 let lastCount = null;      // what waited on the patron (asks + unread) at the last draw
+let lastBadge = null;      // the count on the app's icon, when it is installed
 let pending = [];          // files attached to the next message
 let dragging = null;       // the ticket being dragged on the rail
 const details = new Map(); // ticket id -> its last fetched detail (diff, screen)
@@ -556,7 +557,8 @@ function renderSettings() {
   const S = K.settings;
   const num = (name, v) => `<input type="number" name="${name}" min="1" max="12" value="${v}">`;
   pane.innerHTML = `<header class="pane-head"><div style="flex:1"><h2>Settings</h2>
-      <p class="sub">Saved to <code>${esc(S.config)}</code>. Changes apply at once; a new model, from the next agent started.</p></div></header>
+      <p class="sub">Saved to <code>${esc(S.config)}</code>. Changes apply at once; a new model, from the next agent started.</p>
+      <p class="sub" id="version">Le Petit Four ${esc(K.kitchen.version || '')}</p></div></header>
     <form class="settings" id="settings-form">
       <fieldset><legend>Kitchen</legend>
         <dl class="facts">
@@ -924,6 +926,13 @@ function render() {
     new Notification('Le Petit Four', { body: 'Something is waiting for you.', silent: true });
   }
   lastCount = count;
+  // Installed as an app: "needs you" on its icon (the taskbar, the Dock), the
+  // same number as the board's summary. None: no badge.
+  const needs = asks().length + K.schedules.filter((x) => x.missed).length;
+  if (needs !== lastBadge && navigator.setAppBadge) {
+    (needs ? navigator.setAppBadge(needs) : navigator.clearAppBadge()).catch(() => {});
+    lastBadge = needs;
+  }
 }
 
 // The open ticket's diff and live screen are fetched again every few seconds.
@@ -1107,6 +1116,7 @@ document.addEventListener('click', async (e) => {
     const id = act.dataset.id, A = act.dataset.act;
     const box = act.closest('.ask-box, .full');
     if (A === 'new-ticket') return openTicket();
+    if (A === 'reload') return location.reload();
     if (A === 'fold-all' || A === 'unfold-all') {
       folded.set(id, new Map([...document.querySelectorAll('[data-dfile]')].map((x) => [x.dataset.dfile, A === 'fold-all'])));
       return render();
@@ -1650,12 +1660,18 @@ document.addEventListener('dragend', () => { dragging = null; document.querySele
 // --- live ----------------------------------------------------------------------------------------
 
 route = parseRoute();
+let boardVersion = null;
 function connect() {
   const es = new EventSource('/api/events');
   es.onopen = () => { $('#live').className = 'live on'; };
   es.onmessage = (e) => {
     const first = !K;
     K = JSON.parse(e.data);
+    // The version this board was loaded with; a kitchen restarted on another one offers a reload.
+    if (first) boardVersion = K.kitchen.version;
+    const newer = K.kitchen.version && K.kitchen.version !== boardVersion;
+    $('#new-version').hidden = !newer;
+    if (newer) $('#new-version').textContent = `Reload for ${K.kitchen.version}`;
     // With nothing chosen yet, open where the patron is needed.
     if (first && !location.hash) { needsOnly = asks().length > 0; openFirst = needsOnly; route = { view: 'kitchen', id: null }; history.replaceState(null, '', needsOnly ? '#/needs' : '#/kitchen'); }
     else if (first && route.view === 'kitchen' && needsOnly && !route.id) openFirst = true;

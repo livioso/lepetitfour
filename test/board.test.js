@@ -3,11 +3,13 @@
 // follows the kitchen live. Skipped where no Chrome is found.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startKitchen, ticketAt } from './support/kitchen.mjs';
+import fs from 'node:fs';
+import { startKitchen, ticketAt, until } from './support/kitchen.mjs';
 import { chrome, openPage } from './support/browser.mjs';
 
 const skip = chrome() ? false : 'no Chrome on this machine';
 const step = (p) => p.eval('Number(document.querySelector("#ticket-form").dataset.step)');
+const stepOf = step;
 const shown = (p, sel) => p.eval(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); return !!el && !el.hidden && el.getClientRects().length > 0; })()`);
 const toast = (p, text) => p.until(`(document.querySelector('#toast')?.textContent || '').includes(${JSON.stringify(text)})`, `the toast "${text}"`);
 
@@ -24,6 +26,17 @@ describe('the board', { skip, concurrency: false }, () => {
     assert.deepEqual(p.errors, []);
     const loaded = await p.eval(`performance.getEntriesByType('resource').some((r) => r.name.endsWith('/term-colors.js'))`);
     assert.ok(loaded, 'term-colors.js was fetched');
+  });
+
+  test('Settings says which Le Petit Four runs; no reload offered while it is the same', async () => {
+    const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    await p.eval('location.hash = "#/settings"');
+    await p.until('!!document.querySelector("#settings-pane #version")', 'Settings');
+    assert.equal(await p.text('#settings-pane #version'), `Le Petit Four ${version}`);
+    assert.equal(await p.eval('document.querySelectorAll("#version").length'), 1, 'only there');
+    assert.equal(await p.eval('document.querySelector("#new-version").hidden'), true);
+    await p.eval('location.hash = "#/kitchen"');
+    await p.until('!!document.querySelector("#board tr")', 'back to the board');
   });
 
   test('the stations are on the board, with the new order button', async () => {
@@ -127,6 +140,28 @@ describe('the board', { skip, concurrency: false }, () => {
     await p.until('!document.querySelector("#new-ticket").open', 'Escape to close it');
   });
 
+  test('Next stays under the mouse from step to step, and Queue it takes its place', async () => {
+    await p.click('[data-act=new-ticket]');
+    await p.until('document.querySelector("#new-ticket").open', 'the form');
+    await p.type('#ticket-form [name=body]', 'next, next, next');
+    // A kitchen with many ingredients: step 2 is the tallest.
+    await p.eval(`(() => { const box = document.querySelector('#ingredient-pick'); const c = box.querySelector('label'); for (let i = 0; i < 10; i++) { const x = c.cloneNode(true); x.querySelector('input').value = 'extra-' + i; box.append(x); } return true; })()`);
+    const at = (sel) => p.eval(`(() => { const r = document.querySelector('${sel}').getBoundingClientRect(); return [Math.round(r.top), Math.round(r.right), Math.round(r.left)]; })()`);
+    const first = await at('[data-wiz=next]');
+    for (const step of [2, 3]) {
+      await p.click('[data-wiz=next]');
+      assert.equal(await stepOf(p), step);
+      assert.deepEqual(await at('[data-wiz=next]'), first, `step ${step}`);
+    }
+    await p.eval('document.querySelector(".grade-cards input").click()');
+    await p.click('[data-wiz=next]');
+    const [top, right, left] = await at('[data-wiz=queue]');
+    assert.equal(top, first[0]); assert.equal(right, first[1]);
+    assert.ok(left <= first[2], 'where Next was, Queue it is');
+    await p.key('Escape', { keyCode: 27 });
+    await p.until('!document.querySelector("#new-ticket").open', 'the form to close');
+  });
+
   test('an order from elsewhere (the CLI, an agent) shows up live', async () => {
     const t = (await k.post('/api/tickets', { body: 'Made from the outside' })).body;
     await p.until(`!!document.querySelector('#board tr[data-open="${t.id}"]')`, 'the new row, without a reload');
@@ -165,6 +200,18 @@ describe('the board', { skip, concurrency: false }, () => {
       assert.equal(r.status, 200, f);
     }
     assert.equal((await fetch(`${k.url}/manifest.webmanifest`)).headers.get('content-type'), 'application/manifest+json');
+  });
+
+  test('installed as an app, its icon carries what needs the patron, and nothing when nothing does', async () => {
+    await p.eval('window.__badges = []; navigator.setAppBadge = (n) => (window.__badges.push(n), Promise.resolve()); navigator.clearAppBadge = () => (window.__badges.push(0), Promise.resolve()); true');
+    const a = (await k.post('/api/tickets', { body: 'for the badge' })).body;
+    await until(async () => (await k.task(a.id)).agent?.status === 'idle' || (await k.task(a.id)).agent?.status === 'working', { what: 'cooking' });
+    await k.post('/api/report', { id: a.id, kind: 'done', text: 'done' });
+    await p.until('window.__badges.at(-1) >= 1', 'a badge');
+    const summary = await p.eval('Number(document.querySelector("#summary .filter.pass b").textContent)');
+    assert.equal(await p.eval('window.__badges.at(-1)'), summary, 'the same number as "needs you"');
+    for (const t of (await k.api('GET', '/api/state')).body.state.tasks.filter((x) => x.station !== 'served')) await k.post(`/api/tasks/${t.id}/served`);
+    await p.until('window.__badges.at(-1) === 0', 'the badge cleared');
   });
 
   test('no errors along the way', () => {

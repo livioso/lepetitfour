@@ -15,6 +15,9 @@ import { Schedule, describe } from './schedule.js';
 import { DB, CONFIG } from './store.js';
 import * as Term from './term.js';
 
+// Which Le Petit Four this is: the board shows it, and offers a reload when the kitchen runs a newer one.
+const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
   '.wasm': 'application/wasm', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
   '.webmanifest': 'application/manifest+json' };
@@ -53,7 +56,7 @@ export async function serve() {
     cookbook: (({ ingredients, folder }) => ({ folder,
       ingredients: ingredients.map(({ id, name, about, tasting, body }) => ({ id, name, about, tasting, body })) }))(cookbook()),
     settings: { ...k.settings(), db: DB, config: CONFIG, url: `http://127.0.0.1:${PORT}` },
-    kitchen: { repo: cfg.repo, folder: !!cfg.folder, name: path.basename(cfg.repo), base: cfg.base, parallel: k.cfg.parallel, capacity: { stove: k.cfg.parallel }, burners: k.burners(), grades: k.grades(), harness: k.h.name, patron: k.patron, chef: k.cfg.chef !== false },
+    kitchen: { repo: cfg.repo, folder: !!cfg.folder, name: path.basename(cfg.repo), base: cfg.base, parallel: k.cfg.parallel, capacity: { stove: k.cfg.parallel }, burners: k.burners(), grades: k.grades(), harness: k.h.name, patron: k.patron, chef: k.cfg.chef !== false, version: VERSION },
   });
 
   const routes = {
