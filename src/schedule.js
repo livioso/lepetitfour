@@ -116,6 +116,13 @@ export class Schedule {
     if (old.length) this.k.store.save(`the timers are named like tickets: ${this.list.map((s) => s.id).join(', ')}`);
     // Timers from when a reminder was a kind of its own: it is a message to the chef now.
     for (const s of this.list) if ('reminder' in s) { if (s.reminder) s.text = `Remind ${this.k.patron}: ${s.text}`; delete s.reminder; }
+    // Timers are not paused any more (deleted, and added again later): one paused from
+    // before is gone, and so is a one-off that ran. A missed one waits for the patron.
+    const off = this.list.filter((s) => !s.enabled && !s.missed);
+    if (off.length) {
+      this.k.s.schedules = this.list.filter((s) => !off.includes(s));
+      this.k.store.save(`timers no longer pause: deleted ${off.map((s) => s.id).join(', ')}`);
+    }
   }
 
   get list() { return this.k.s.schedules; }
@@ -145,6 +152,8 @@ export class Schedule {
       grade: b.what === 'ticket' ? grade : undefined,
       // A follow-up later: the ticket it follows, whose ingredients it is cooked with.
       follows: b.what === 'ticket' && b.follows ? String(b.follows) : undefined,
+      // The ingredients its ticket is cooked with, as picked (none: an empty list); not given: the kitchen's own.
+      ingredients: b.what === 'ticket' && Array.isArray(b.ingredients) ? b.ingredients.map(String) : undefined,
       when: { kind: w.kind, time: w.time, days: w.kind === 'days' ? ORDER.filter((d) => days.includes(d)) : undefined, every: Number(w.every) || undefined, at: w.at },
     };
   }
@@ -169,14 +178,6 @@ export class Schedule {
     return s;
   }
 
-  toggle(id) {
-    const s = this.find(id);
-    s.enabled = !s.enabled;
-    s.nextRun = s.enabled ? nextRun(s.when)?.toISOString() ?? null : null;
-    this.k.store.save();
-    return s;
-  }
-
   remove(id) {
     this.find(id);
     this.k.s.schedules = this.list.filter((x) => x.id !== id);
@@ -190,7 +191,7 @@ export class Schedule {
       if (s.what === 'ticket') {
         const parent = s.follows && this.k.store.task(s.follows);
         const t = this.k.addTicket({ title: s.title, body: s.text, grade: s.grade || 'simple', by: `schedule ${s.id}`,
-          ...(parent ? { ingredients: parent.ingredients } : {}) });
+          ...(parent ? { ingredients: parent.ingredients } : s.ingredients ? { ingredients: s.ingredients } : {}) });
         s.lastResult = `queued ${t.id}`;
       } else {
         await this.k.tellCrew(s.to, `(${s.id}: ${s.title}) ${s.text}`, [], { from: 'kitchen', shown: `Timer: ${s.title}` });
@@ -203,8 +204,8 @@ export class Schedule {
     s.runs++;
     s.nextRun = s.enabled ? nextRun(s.when)?.toISOString() ?? null : null;
     if (s.when.kind === 'once') s.enabled = false;
-    // A one-off message, a reminder most often, is gone once delivered.
-    if (s.what === 'tell' && s.when.kind === 'once' && !s.lastResult.startsWith('failed')) this.k.s.schedules = this.list.filter((x) => x !== s);
+    // A one-off is gone once it has run (no pausing, so nothing to keep it for).
+    if (s.when.kind === 'once' && !s.lastResult.startsWith('failed')) this.k.s.schedules = this.list.filter((x) => x !== s);
     this.k.store.save(`scheduled ${s.id} ran: ${s.lastResult}`);
     return s;
   }
@@ -238,7 +239,7 @@ export class Schedule {
   seen(id) {
     const s = this.find(id);
     s.missed = null;
-    if (s.what === 'tell' && s.when.kind === 'once' && !s.enabled) this.k.s.schedules = this.list.filter((x) => x !== s);
+    if (s.when.kind === 'once' && !s.enabled) this.k.s.schedules = this.list.filter((x) => x !== s);
     this.k.store.save();
   }
 

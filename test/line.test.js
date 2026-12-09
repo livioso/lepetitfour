@@ -86,6 +86,16 @@ describe('the line', { concurrency: true }, () => {
     assert.equal(t.agent, null);
   }));
 
+  test('timers no longer pause: one paused before is deleted on start; a missed one stays', () => kitchen({
+    state: { seq: 1, nextTicket: 1, chat: [], crew: {}, tasks: [], schedules: [
+      { id: 'timer-0a0a1', title: 'paused', what: 'tell', to: 'chef', text: 'x', when: { kind: 'daily', time: '09:00' }, enabled: false, nextRun: null, missed: null, runs: 0 },
+      { id: 'timer-0a0a2', title: 'missed once', what: 'tell', to: 'chef', text: 'x', when: { kind: 'once', at: '2026-01-01T09:00:00.000Z' }, enabled: false, nextRun: null, missed: { at: '2026-01-01T09:00:00.000Z' }, runs: 0 },
+      { id: 'timer-0a0a3', title: 'on', what: 'tell', to: 'chef', text: 'x', when: { kind: 'daily', time: '09:00' }, enabled: true, nextRun: new Date(Date.now() + 86400e3).toISOString(), missed: null, runs: 0 },
+    ] },
+  }, async (k) => {
+    assert.deepEqual((await k.state()).schedules.map((x) => x.id).sort(), ['timer-0a0a2', 'timer-0a0a3']);
+  }));
+
   test('a done ticket left with "could not start" (by an older kitchen) is cleared on start; one on the stove keeps it', () => kitchen({
     config: { parallel: 1 },
     state: { seq: 3, nextTicket: 3, chat: [], crew: {}, tasks: [

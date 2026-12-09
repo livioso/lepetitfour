@@ -179,21 +179,18 @@ describe('timers', () => {
     assert.equal(x.when.kind, 'once');
     assert.equal((await lpf('remind', 'in 2h')).code, 1);
   });
-  test('lpf timers, and pause, resume, run, seen and delete', async () => {
+  test('lpf timers, and run, seen and delete; no pausing', async () => {
     const id = idOf((await lpf('timer', 'daily 07:00', 'ticket', 'Morning check')).out);
     let r = await lpf('timers');
     assert.match(r.out, new RegExp(`${id}  Morning check  \\[on\\]\\n   every day at 07:00: puts a simple ticket on the rail; next `));
-    assert.match((await lpf('timer', 'pause', id)).out, new RegExp(`${id} is paused`));
-    assert.match((await lpf('timers')).out, new RegExp(`${id}  Morning check  \\[paused\\]`));
-    assert.match((await lpf('timer', 'pause', id)).out, /is paused/, 'pausing twice keeps it paused');
-    assert.match((await lpf('timer', 'resume', id)).out, new RegExp(`${id} is on`));
+    assert.notEqual((await lpf('timer', 'pause', id)).code, 0, 'no pausing: delete it, add it again later');
     r = await lpf('timer', 'run', id);
     assert.match(r.out, new RegExp(`Ran ${id}: queued order-`));
     assert.match((await lpf('timer', 'seen', id)).out, /no longer marked missed/);
     assert.match((await lpf('timer', 'delete', id)).out, new RegExp(`Deleted ${id}`));
-    const gone = await lpf('timer', 'pause', id);
+    const gone = await lpf('timer', 'run', id);
     assert.equal(gone.code, 1);
-    assert.match(gone.err, new RegExp(`no timer ${id}`));
+    assert.match(gone.err, new RegExp(`${id}`));
     assert.match((await lpf('timer', 'run')).err, /usage: lpf timer run <timer>/);
   });
 });

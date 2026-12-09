@@ -131,7 +131,7 @@ When you need ${cfg.patron} to decide, ask with the answers: \`${LPF} say "quest
     ${LPF} timers                        # the timers: id, when, what each does, next and last run
     ${LPF} timer "<when>" ticket "title" "description" [--classic|--exquisite]  # a timer that puts a ticket on the rail
     ${LPF} timer "<when>" tell "name" "message"     # a timer that tells you something (a message to your future self)
-    ${LPF} timer run|pause|resume|delete <timer>    # run one now, pause or resume it, or delete it
+    ${LPF} timer run|delete <timer>                 # run one now, or delete it
     ${LPF} timer seen <timer>                       # clear a timer's "missed" mark, once ${cfg.patron} knows
     ${LPF} remind "<when>" "message"                # a reminder for ${cfg.patron} ("remind me in 2h to …"): a timer that tells you "Remind the patron: …"
 

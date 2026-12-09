@@ -431,7 +431,7 @@ export class Kitchen {
           // Its workspace (or tab) is closed: a failed start leaves nothing open in herdr.
           await this.stopAgent(t).catch(() => {});
           t.agent = null;
-          // Moved on while it started (Done, Later, back to the queue): nothing waits for the patron.
+          // Moved on while it started (Done, back to the queue): nothing waits for the patron.
           if (t.station === 'stove') t.needs = { kind: 'error', text: 'The cook could not start.', detail: e.message, at: now() };
           this.store.save(`could not start a line cook on ${t.id}`);
         })

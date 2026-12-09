@@ -34,9 +34,10 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 
 let K = null;              // the latest snapshot: { state, stations, crew, kitchen }
 let route = { view: 'kitchen', id: null };
+let timerToOpen = null; // a timer to open in the form, once the board is drawn
 let needsOnly = false; // the kitchen shows only what needs the patron
 const tabOf = new Map(); // the tab each ticket is open on
-const TAB_KEY = { term: 'T', card: 'R', order: 'O' }; // their keys, shown on the tabs
+const TAB_KEY = { term: 'T', card: 'R', order: 'O', changes: 'C' }; // their keys, shown on the tabs
 let showOnly = null; // or one count of the summary line: scheduled, working, queued, done
 // Mac and Windows: the same keys, each labelled as its keyboard says (⌘ or Ctrl).
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -82,6 +83,8 @@ function parseRoute() {
   if (id && tab) tabOf.set(id, tab);
   // #/needs is the kitchen filtered to what needs the patron (#/decide: the old pass).
   needsOnly = view === 'needs' || view === 'decide';
+  // The timers are in the kitchen (Mise en place): #/schedule/<id>, a link to one, opens it there.
+  if (view === 'schedule') { timerToOpen = id || null; return { view: 'kitchen', id: null }; }
   if (needsOnly) return { view: 'kitchen', id: id || null };
   return { view: view || 'kitchen', id: id || null };
 }
@@ -138,18 +141,6 @@ function statusOf(t) {
 // without reporting or could not start.
 
 const asks = () => allAsks();
-
-// Later: the ticket is done now, and a timer queues a follow-up of it at the
-// time picked (with the review comments, if any). Not "snooze": a new ticket.
-const laterOpts = new Map(); // ticket id -> the times its Later menu offers
-function laterControl(t) {
-  if (!['stove', 'tasting'].includes(t.station)) return '';
-  const at = (days, h) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(h, 0, 0, 0); return d.toISOString(); };
-  const monday = (8 - new Date().getDay()) % 7 || 7;
-  laterOpts.set(t.id, [['In 1 hour', new Date(Date.now() + 3600_000).toISOString()], ['In 3 hours', new Date(Date.now() + 3 * 3600_000).toISOString()],
-    ['Tomorrow 09:00', at(1, 9)], ...(monday > 1 ? [['Monday 09:00', at(monday, 9)]] : [])]);
-  return `<button class="btn small" data-act="later-menu" data-id="${t.id}" title="Later (L)">Later<kbd class="k">L</kbd></button>`;
-}
 
 const kindLabel = (a) => (a.kind === 'idle' && a.t.agent?.status === 'gone' ? 'Agent gone' : a.kind === 'review' ? (a.t.tasting || 'Review') : { error: 'Could not start', idle: 'Idling' }[a.kind]);
 
@@ -335,7 +326,6 @@ function changesHtml(t, d) {
       <button class="btn small ghost" data-act="fold-all" data-id="${t.id}">Fold all</button><button class="btn small ghost" data-act="unfold-all" data-id="${t.id}">Unfold all</button></div>
     ${nCommits ? `<details class="commits"><summary>${nCommits} commit${nCommits > 1 ? 's' : ''}</summary><pre class="stat">${esc(d.commits)}</pre></details>` : ''}
     <ul class="files">${files.map((f) => `<li><span class="st st-${esc(f.status)}">${(STATUS[f.status] || STATUS.modified)[0]}</span> <a href="#" data-jump="${esc(f.file)}"${viewed[f.file] === fileKey(f) ? ' class="seen"' : ''}>${esc(f.file)}</a> <span class="counts">${f.add ? `<b class="plus">+${f.add}</b>` : ''}${f.del ? ` <b class="minus">−${f.del}</b>` : ''}</span></li>`).join('')}</ul>
-    ${id ? `<p class="muted small hint">Hover a line and press <b>+</b> to comment on it.${agentHears(t) ? ' Your comments go to the agent together, when you send them.' : ''}</p>` : ''}
     <div class="diff${id ? ' review' : ''}">${diffHtml(d.diff || '', id, files)}</div>
     ${d.cut ? '<p class="muted small">The diff is long: the rest is cut here. The list of files above has them all.</p>' : ''}
     ${send}
@@ -431,7 +421,6 @@ function headActs(t, more = '') {
   if (t.station === 'stove' && (t.agent || t.needs?.kind === 'error')) b.push(`<button class="btn small" data-act="restart" data-id="${t.id}" title="Restart (⇧R)">Restart<kbd class="k">⇧R</kbd></button>`);
   const n = comments(t.id).length;
   if (t.station !== 'tickets') b.push(`<button class="btn small${n ? ' sendback' : ''}" data-act="follow-up" data-id="${t.id}" title="Follow up (F)">Follow up${n ? ` · ${n} comment${n > 1 ? 's' : ''}` : ''}<kbd class="k">F</kbd></button>`);
-  b.push(laterControl(t));
   if (['tickets', 'stove'].includes(t.station)) b.push(`<button class="btn small ghost" data-act="served" data-id="${t.id}" title="Stops its agent; the branch stays">Done</button>`);
   const html = b.filter(Boolean).join('') + more;
   return html ? `<div class="head-acts">${html}</div>` : '';
@@ -486,11 +475,6 @@ function renderNav() {
   badge('#badge-crew', u);
   // the kitchen counts what is open: queued, cooking and ready.
   badge('#badge-kitchen', K.state.tasks.filter((t) => ['tickets', 'stove', 'tasting'].includes(t.station)).length);
-  // Missed timers ring: they wait on the patron.
-  const missed = K.schedules.filter((x) => x.missed).length;
-  badge('#badge-schedule', missed || K.schedules.filter((x) => x.enabled).length);
-  $('#badge-schedule').classList.toggle('hot', !!missed);
-  $('#badge-schedule').classList.toggle('soft', !missed);
   const paused = K.state.tasks.some((t) => t.agent?.paused) || Object.values(K.state.crew || {}).some((c) => c.paused);
   $('#resume').hidden = !paused;
   document.title = `${n + u ? `(${n + u}) ` : ''}Le Petit Four`;
@@ -541,7 +525,7 @@ const UP_TO_DATE = `<div class="up-to-date">
     <path d="M44 34 l3 -8 M36 42 l-8 -3 M52 30 l5 -6" stroke="#F2C14E" stroke-width="2.5" stroke-linecap="round"/>
   </svg>
   <h2>You're up to date</h2>
-  <button class="btn primary" data-act="new-ticket">+ New order ticket<kbd class="k">N</kbd></button>
+  <button class="btn primary" data-act="new-ticket">New order ticket<kbd class="k">N</kbd></button>
   <p class="more"><button class="linkish" data-act="all-tickets">Show all tickets</button> · <a href="#/crew">Talk to the chef</a></p>
 </div>`;
 
@@ -648,8 +632,9 @@ const soon = (iso) => {
 // next three to run, unless opened.
 const PREP_SHOWN = 3;
 function prepHtml(only, all = false) {
-  const list = K.schedules.filter((x) => (only ? x.missed : x.enabled || x.missed))
-    .sort((a, b) => (!!b.missed - !!a.missed) || (Date.parse(a.nextRun || 0) - Date.parse(b.nextRun || 0)));
+  // Every timer (the Timers page is gone: here is where they are), paused ones last.
+  const list = K.schedules.filter((x) => (only ? x.missed : true))
+    .sort((a, b) => (!!b.missed - !!a.missed) || (!!(b.enabled && b.nextRun) - !!(a.enabled && a.nextRun)) || (Date.parse(a.nextRun || 0) - Date.parse(b.nextRun || 0)));
   const late = list.filter((x) => x.missed).length;
   const shown = all || opened.has('prep') ? list : list.slice(0, late + PREP_SHOWN);
   const rows = shown.map((x) => {
@@ -665,7 +650,7 @@ function prepHtml(only, all = false) {
   const more = !all && list.length > late + PREP_SHOWN
     ? `<button class="add-row" data-act="toggle-group" data-id="prep">${opened.has('prep') ? 'Show fewer' : `Show all ${list.length}`}</button>` : '';
   return `<tbody class="prep"><tr class="group"><th colspan="3">Mise en place <span class="muted">· scheduled · ${list.length}</span></th></tr>${rows}
-    ${only ? '' : `<tr class="add"><td></td><td colspan="2"><span class="prep-foot"><a class="add-row" href="#/schedule/new">+ New timer</a>${more}</span></td></tr>`}</tbody>`;
+    ${only ? '' : `<tr class="add"><td></td><td colspan="2"><span class="prep-foot"><button class="add-row" data-act="new-schedule">+ New timer<kbd class="k">⇧N</kbd></button>${more}</span></td></tr>`}</tbody>`;
 }
 
 // Under the chef's word on missed timers: a button for each one still missed.
@@ -692,84 +677,6 @@ function timerActs(m) {
     <button class="btn small ghost" data-act="let-timers" data-ids="${x.id}">${x.when.kind === 'once' ? 'Skip' : 'Next time'}</button></div>`).join('')}</div>`;
 }
 
-function renderSchedule() {
-  const list = K.schedules;
-  const sel = route.id === 'new' ? 'new' : list.find((x) => x.id === route.id)?.id || list[0]?.id || 'new';
-  $('#schedule-list').innerHTML = list.length
-    ? list.map((x) => `<div class="li ${x.id === sel ? 'on' : ''} ${x.enabled ? '' : 'off'}" data-schedule="${x.id}">
-        <span class="txt"><span class="top"><span class="name">${esc(x.title)}</span>${x.missed ? '<span class="pill blocked">missed</span>' : `<span class="pill ${x.enabled ? 'idle' : ''}">${x.enabled ? 'on' : x.when.kind === 'once' ? 'done' : 'paused'}</span>`}</span>
-          <span class="preview">${esc(x.label)} · ${esc(doesWhat(x).toLowerCase())}</span>
-          <span class="when">${x.missed ? `${esc(missedLine(x))}${x.enabled && x.nextRun ? ` · next: ${when(x.nextRun)}` : ''}` : x.enabled && x.nextRun ? `next: ${when(x.nextRun)}` : x.lastRun ? `last: ${when(x.lastRun)}` : 'not scheduled'}</span></span></div>`).join('')
-    : '<div class="empty" style="padding:6px 18px">No timers yet.</div>';
-  const pane = $('#schedule-pane');
-  if (pane.dataset.for === sel && pane.contains(document.activeElement)) return; // do not redraw under the patron's typing
-  const x = list.find((s) => s.id === sel);
-  pane.dataset.for = sel;
-  pane.innerHTML = scheduleForm(x);
-  syncForm();
-}
-
-function scheduleForm(x) {
-  const w0 = x?.when || { kind: 'weekdays', time: '09:00', every: 4 };
-  // A timer from before ("weekly", one day) opens as "on these days" with that day ticked.
-  const w = w0.kind === 'weekly' ? { ...w0, kind: 'days', days: [w0.day || 'mon'] } : w0;
-  const opt = (v, label, cur) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
-  const localAt = w.at ? new Date(new Date(w.at).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
-  return `<header class="pane-head"><div style="flex:1"><h2>${x ? esc(x.title) : 'New timer'}</h2>
-      ${x ? `<p class="sub">${esc(x.label)}${x.lastRun ? ` · last: ${esc(x.lastResult || '')}` : ''}</p>` : ''}</div></header>
-    ${x?.missed ? `<p class="missed">${esc(missedLine(x)).replace(/^m/, 'M')}: the kitchen was closed. <button class="btn small" data-act="seen-schedule" data-id="${x.id}">Got it</button></p>` : ''}
-    <form class="sched-form" id="schedule-form" data-id="${x?.id || ''}">
-      <label>Name<input name="title" value="${esc(x?.title || '')}" placeholder="Update dependencies" required></label>
-      <fieldset><legend>What it does</legend>
-        <label class="radio"><input type="radio" name="what" value="ticket" ${x?.what !== 'tell' ? 'checked' : ''}> Queue a ticket</label>
-        <label class="radio"><input type="radio" name="what" value="tell" ${x?.what === 'tell' ? 'checked' : ''}> Tell the chef<input type="hidden" name="to" value="chef"></label>
-      </fieldset>
-      <div class="grade" data-for-what="ticket">${[['simple', 'Simple'], ['classic', 'Classic'], ['exquisite', 'Exquisite']]
-        .map(([v, l]) => `<label><input type="radio" name="grade" value="${v}" ${(x?.grade || 'simple') === v ? 'checked' : ''}><span><b>${l}</b><small title="${esc(K.kitchen.grades[v] || '')}">${esc(modelName(K.kitchen.grades[v]))}</small></span></label>`).join('')}</div>
-      <label><span data-for-what="ticket">Ticket description</span><span data-for-what="tell">Message</span>
-        <textarea name="text" rows="5" placeholder="What to do, or: Remind me to …">${esc(x?.text || '')}</textarea></label>
-      <fieldset><legend>When</legend>
-        <div class="row wrap">
-          <select name="kind">${opt('weekdays', 'Weekdays', w.kind)}${opt('daily', 'Every day', w.kind)}${opt('days', 'On these days', w.kind)}${opt('hours', 'Every few hours', w.kind)}${opt('once', 'Once', w.kind)}</select>
-          <span data-kind="days" class="days">${DAYS.map(([v, l]) => `<label class="day"><input type="checkbox" name="days" value="${v}" ${(w.days || []).includes(v) ? 'checked' : ''}><span>${l.slice(0, 3)}</span></label>`).join('')}</span>
-          <span data-kind="hours">every <input name="every" type="number" min="1" max="24" value="${w.every || 4}" style="width:60px"> hours, starting</span>
-          <span data-kind="weekdays daily days hours">at <input name="time" type="time" value="${w.time || '09:00'}"></span>
-          <span data-kind="once"><input name="at" type="datetime-local" value="${localAt}"></span>
-        </div>
-      </fieldset>
-      <div class="actions"><button class="btn primary" type="submit">${x ? 'Save' : 'Set the timer'}</button>
-        ${x ? `<button class="btn" type="button" data-act="run-schedule" data-id="${x.id}">Run now</button>
-        <button class="btn" type="button" data-act="toggle-schedule" data-id="${x.id}">${x.enabled ? 'Pause' : 'Resume'}</button>
-        <button class="btn ghost" type="button" data-act="delete-schedule" data-id="${x.id}">Delete</button>` : '<a class="btn ghost" href="#/schedule">Cancel</a>'}</div>
-    </form>`;
-}
-
-// Show only the fields the chosen kind and action use.
-function syncForm() {
-  const f = $('#schedule-form');
-  if (!f) return;
-  const kind = f.kind.value, what = f.what.value;
-  f.querySelectorAll('[data-kind]').forEach((el) => (el.hidden = !el.dataset.kind.split(' ').includes(kind)));
-  f.querySelectorAll('[data-for-what]').forEach((el) => (el.hidden = el.dataset.forWhat !== what));
-  f.text.placeholder = what === 'tell' ? 'Remind me to …, or a job for the chef' : "What to do, and how we'll know it's done";
-  f.to.disabled = what !== 'tell';
-}
-
-document.addEventListener('change', (e) => { if (e.target.closest('#schedule-form')) syncForm(); });
-
-document.addEventListener('submit', async (e) => {
-  const f = e.target.closest('#schedule-form');
-  if (!f) return;
-  e.preventDefault();
-  const kind = f.kind.value;
-  const body = { id: f.dataset.id || undefined, title: f.elements.title.value, what: f.what.value, to: f.to.value, text: f.text.value, grade: f.elements.grade.value,
-    when: { kind, time: f.time.value, days: [...f.querySelectorAll('input[name=days]:checked')].map((c) => c.value), every: f.every.value, at: kind === 'once' && f.at.value ? new Date(f.at.value).toISOString() : undefined } };
-  const s = await post('/api/schedules', body);
-  toast(`Timer set: next ${when(s.nextRun)}`);
-  $('#schedule-pane').dataset.for = '';
-  document.activeElement?.blur();
-  go('schedule', s.id);
-});
 
 // The line as rows: every station in line order, always, empty or not. The
 // rail is in firing order and can be dragged; the stove and tasting say how
@@ -792,7 +699,7 @@ function waitWhy(queued) {
 
 // only: the ids to show (the "needs you" filter); groups with none of them are left out.
 function listHtml(only = null) {
-  const prep = showOnly === 'scheduled' ? prepHtml(false, true) : showOnly ? '' : only && !K.schedules.some((x) => x.missed) ? '' : prepHtml(!!only);
+  const prep = showOnly === 'scheduled' ? prepHtml(false, true) : showOnly === 'needs' ? (K.schedules.some((x) => x.missed) ? prepHtml(true) : '') : showOnly ? '' : only && !K.schedules.some((x) => x.missed) ? '' : prepHtml(!!only);
   return `<table class="lines"><colgroup><col class="c-id"><col><col class="c-status"></colgroup>${prep}${showOnly === 'scheduled' ? '' : GROUPS().map((st) => {
     let here = K.state.tasks.filter((t) => t.station === st.id);
     if (only) { here = here.filter((t) => only.has(t.id)); if (!here.length) return ''; }
@@ -819,12 +726,12 @@ function listHtml(only = null) {
   }).join('')}</table>`;
 }
 
-// Filtered to what needs the patron, a ticket dealt with (done, later) makes
+// Filtered to what needs the patron, a ticket dealt with (done) makes
 // way for the next one in the list (or the one before, if it was last); null
 // when none is left. Undefined when not filtering, or the ticket is not open.
 function nextNeed(id) {
   if (!needsOnly || route.view !== 'kitchen' || route.id !== id) return undefined;
-  const ids = [...document.querySelectorAll('#board tr[data-open]')].map((r) => r.dataset.open);
+  const ids = [...document.querySelectorAll('#pass-list [data-open]')].map((r) => r.dataset.open);
   const i = ids.indexOf(id);
   return ids[i + 1] || ids[i - 1] || null;
 }
@@ -841,6 +748,21 @@ function autoOpen() {
   history.replaceState(null, '', `#/needs/${fresh[0]}`);
 }
 
+// The pass, as an inbox: oldest first, each with why it waits. Missed timers too
+// (they open on the Timers page).
+function renderPass() {
+  const list = asks();
+  const missed = K.schedules.filter((x) => x.missed);
+  $('#pass-count').textContent = list.length + missed.length ? `${list.length + missed.length} waiting` : '';
+  $('#pass-list').innerHTML = list.map((a) => `<div class="li k-${a.kind} ${a.t.id === route.id ? 'on' : ''}" data-open="${a.t.id}">
+      <span class="txt"><span class="top"><span class="name">${esc(a.t.title)}</span><span class="when">${esc(ago(a.at))}</span></span>
+        <span class="kind">${esc(kindLabel(a))}</span><span class="preview">${esc(askLine(a))}</span></span></div>`).join('')
+    + missed.map((x) => `<div class="li k-idle" data-schedule="${x.id}"><span class="txt"><span class="top"><span class="name">${esc(x.title)}</span></span>
+        <span class="kind">Missed timer</span><span class="preview">${esc(missedLine(x))}</span></span></div>`).join('')
+    || '<div class="empty" style="padding:6px 18px">Nothing waits for you.</div>';
+  $('#pass-empty').innerHTML = list.length + missed.length ? '<div class="empty-pane">Pick one on the left.</div>' : UP_TO_DATE;
+}
+
 function renderKitchen() {
   const c = (id) => K.state.tasks.filter((t) => t.station === id).length;
   const working = K.state.tasks.filter((t) => t.agent?.status === 'working').length;
@@ -850,26 +772,31 @@ function renderKitchen() {
   const scheduled = K.schedules.filter((x) => x.enabled && x.nextRun).length;
   // Each count is a filter: a link to only those, again to show everything.
   const pick = (f, n, words, act = 'show-only', on = showOnly === f) => (n || on || f === 'needs'
-    ? `<button class="filter${f === 'needs' ? ' pass' : ''}${on ? ' on' : ''}" data-act="${act}" data-f="${f}" title="${on ? 'Show everything' : `Show only ${words}`}"><b>${n}</b> ${words}</button>`
+    ? `<button class="filter${on ? ' on' : ''}" data-act="${act}" data-f="${f}" title="${on ? 'Show everything' : `Show only ${words}`}"><b>${n}</b> ${words}</button>`
     : `<b>${n}</b> ${words}`);
   const parts = [pick('scheduled', scheduled, 'scheduled'), pick('working', working, 'working'), pick('queued', c('tickets'), 'queued'),
-    pick('needs', needs, needs === 1 ? 'needs you' : 'need you', 'needs-filter', needsOnly), pick('done', c('served'), 'done')];
+    pick('needs', needs, needs === 1 ? 'needs you' : 'need you'), pick('done', c('served'), 'done')];
   if (paused) parts.push(`<b style="color:var(--tomato)">${paused} paused (usage limit)</b>`);
   $('#summary').innerHTML = parts.join(' · ');
   // Filtered to what needs the patron: with nothing, the quiet "up to date" page.
   const ids = (f) => new Set(K.state.tasks.filter(f).map((t) => t.id));
-  const only = needsOnly ? new Set(asks().map((a) => a.t.id))
+  const only = needsOnly || showOnly === 'needs' ? new Set(asks().map((a) => a.t.id))
     : showOnly === 'working' ? ids((t) => t.agent?.status === 'working')
     : showOnly === 'queued' ? ids((t) => t.station === 'tickets')
     : showOnly === 'done' ? ids((t) => t.station === 'served')
     : showOnly ? new Set() : null;
-  const none = showOnly && showOnly !== 'scheduled' && !only.size;
+  const none = showOnly && showOnly !== 'scheduled' && !only.size && !(showOnly === 'needs' && missed);
   // A new kitchen, no ticket yet: where to begin, above the empty line.
   const first = !K.state.tasks.length && !needsOnly && !showOnly
     ? `<div class="first-order"><h2>The kitchen is open. What should it cook first?</h2>
       <p>Write an order in a sentence or two. An agent takes it and brings it back for your review.</p>
       <p><button class="btn primary" data-act="new-ticket">Write the first order<kbd class="k">N</kbd></button>${K.kitchen.chef ? ' <a class="btn" href="#/chef">Or ask the chef</a>' : ''}</p></div>` : '';
-  if (!dragging) $('#board').innerHTML = needsOnly && !needs ? UP_TO_DATE : none ? `<div class="empty-pane">Nothing ${showOnly} now.</div>` : first + listHtml(only);
+  // A filter with nothing in it: said plainly, where the list would be, and the way back.
+  const NONE = { needs: 'Nothing needs you right now.', working: 'No agent is working right now.', queued: 'Nothing is queued.', done: 'Nothing is done yet.' };
+  if (!dragging) $('#board').innerHTML = none
+    ? `<div class="empty-filter">${esc(NONE[showOnly] || `Nothing ${showOnly} right now.`)} <button class="link" data-act="show-only" data-f="${esc(showOnly)}">Show everything</button></div>`
+    : first + listHtml(only);
+  if (needsOnly) renderPass();
   renderDrawer();
 }
 
@@ -883,6 +810,10 @@ function renderDrawer() {
   const el = $('#detail');
   const id = DRAWER_VIEWS.includes(route.view) ? route.id : null;
   const t = id && K.state.tasks.find((x) => x.id === id);
+  // At the pass the ticket is in the page, beside the list (as a timer is); in the kitchen it slides in.
+  const home = needsOnly ? $('#pass-pane') : document.body;
+  if (el.parentElement !== home) { home.append(el); el.classList.toggle('docked', needsOnly); }
+  $('#pass-empty').hidden = !!t;
   if (!t) { el.hidden = true; el.dataset.for = ''; mountTerms(); return; }
   if (!el.querySelector('.drawer-close')) {
     el.innerHTML = '<button class="icon drawer-close" data-act="close-detail" title="Close (Esc)">✕</button><header></header><div class="body"></div>';
@@ -905,20 +836,21 @@ function renderDrawer() {
 
 function render() {
   if (!K) return;
-  for (const v of ['crew', 'kitchen', 'schedule', 'settings']) $(`#view-${v}`).hidden = route.view !== v;
+  const shown = route.view === 'kitchen' && needsOnly ? 'pass' : route.view;
+  for (const v of ['crew', 'kitchen', 'pass', 'settings']) $(`#view-${v}`).hidden = shown !== v;
   renderNav();
   if (route.view === 'crew') renderCrew();
-  if (route.view === 'schedule') renderSchedule();
   if (route.view === 'settings') renderSettings();
   autoOpen();
   if (route.view === 'kitchen') renderKitchen();
   else $('#detail').hidden = true;
   if (openFirst && route.view === 'kitchen') {
     openFirst = false;
-    const first = needsOnly && !route.id && document.querySelector('#board tr[data-open]')?.dataset.open;
+    const first = needsOnly && !route.id && document.querySelector('#pass-list [data-open]')?.dataset.open;
     if (first) { route = { view: 'kitchen', id: first }; history.replaceState(null, '', `#/needs/${first}`); renderKitchen(); }
   }
   mountTerms();
+  if (timerToOpen !== null) { const id = timerToOpen; timerToOpen = null; history.replaceState(null, '', '#/kitchen'); openTimer(id === 'new' ? null : id); }
 
   // After the draw: the notification announces what is now on screen.
   const count = asks().length + unread('chef');
@@ -1131,21 +1063,6 @@ document.addEventListener('click', async (e) => {
       followFrom = list.length ? id : null;
       return openTicket(`#${id}: ${list.length ? `\n\n${reviewText(list, '', id)}` : ''}`);
     }
-    if (A === 'later-menu') {
-      const opts = laterOpts.get(id), r = act.getBoundingClientRect();
-      if (!opts) return;
-      menu.innerHTML = `<div class="menu-head">Follow up</div>` + opts.map(([label, at]) => `<button data-act="later-at" data-id="${id}" data-at="${at}"><span>${label}</span><kbd>${/hour/.test(label) ? hhmm(at) : ''}</kbd></button>`).join('');
-      return showMenu(r.left, r.bottom + 4);
-    }
-    if (A === 'later-at') {
-      const after = nextNeed(id);
-      const list = comments(id);
-      await post(`/api/tasks/${id}/later`, { at: act.dataset.at, text: list.length ? reviewText(list, '', id) : '' });
-      localStorage.removeItem(`lpf-review-${id}`);
-      toast(`${id} is done; its follow-up is queued ${hhmm(act.dataset.at)}`);
-      if (after !== undefined) return go('kitchen', after);
-      return render();
-    }
     if (A === 'open') return go('kitchen', id);
     if (A === 'copy-id') { await navigator.clipboard?.writeText(id).catch(() => {}); return toast(`Copied ${id}`); }
     if (A === 'toggle-group') { opened.has(id) ? opened.delete(id) : opened.add(id); return render(); }
@@ -1154,13 +1071,12 @@ document.addEventListener('click', async (e) => {
       f['agent-args'].value = d.args; f['agent-usage'].value = d.usageLimit;
       return toast('Defaults put back: Save to keep them.');
     }
-    if (A === 'new-schedule') { $('#schedule-pane').dataset.for = ''; return go('schedule', 'new'); }
+    if (A === 'new-schedule') return openTimer();
     if (A === 'run-schedule') { const s = await post('/api/schedules/run', { id }); return toast(`${s.title}: ${s.lastResult}`); }
     if (A === 'run-timers') { const ids = act.dataset.ids.split(','); for (const x of ids) await post('/api/schedules/run', { id: x }); return toast(ids.length > 1 ? `Ran ${ids.length} timers` : 'Ran it'); }
     if (A === 'let-timers') { for (const x of act.dataset.ids.split(',')) await post('/api/schedules/seen', { id: x }); return toast('It waits for its next time'); }
-    if (A === 'seen-schedule') { $('#schedule-pane').dataset.for = ''; return post('/api/schedules/seen', { id }); }
-    if (A === 'toggle-schedule') { $('#schedule-pane').dataset.for = ''; return post('/api/schedules/toggle', { id }); }
-    if (A === 'delete-schedule') { if (confirm('Delete this timer?')) { await post('/api/schedules/delete', { id }); go('schedule'); } return; }
+    if (A === 'seen-schedule') { await post('/api/schedules/seen', { id }); $('#timer-missed').hidden = true; return; }
+    if (A === 'delete-schedule') { if (confirm('Delete this timer?')) { await post('/api/schedules/delete', { id }); $('#new-ticket').close(); toast('Timer deleted'); } return; }
     if (A === 'close-detail') return go(route.view);
     act.disabled = true;
     try {
@@ -1198,7 +1114,7 @@ document.addEventListener('click', async (e) => {
     return;
   }
   const sc = e.target.closest('[data-schedule]');
-  if (sc) { $('#schedule-pane').dataset.for = ''; return go('schedule', sc.dataset.schedule); }
+  if (sc && !e.target.closest('[data-act]')) return openTimer(sc.dataset.schedule);
   const open = e.target.closest('[data-open]');
   if (open && !e.target.closest('a')) return go(DRAWER_VIEWS.includes(route.view) ? route.view : 'kitchen', open.dataset.open);
   // A click beside the open ticket closes it.
@@ -1430,72 +1346,110 @@ document.addEventListener('click', (e) => {
   if (e.target.closest?.('#zoom')) $('#zoom').close();
 });
 
-// A new ticket, step by step: what, ingredients, grade, then a last look. It
-// starts empty every time: nothing left from one cancelled before.
+// A new ticket, on one page: what, which model, the ingredients. It starts
+// empty every time: nothing left from one cancelled before. A timer is the same
+// form, with when it runs and what it does: a ticket, or a word to the chef.
 const wiz = $('#ticket-form');
 const wizBody = () => wiz.elements.body.value.trim();
-function wizGo(n) {
-  if (n > 1 && !wizBody()) { n = 1; toast('Say what should be cooked first'); }
-  else if (n > 3 && !wiz.querySelector('[name=grade]:checked')) { n = 3; toast('Pick a model'); }
-  wiz.dataset.step = n;
-  for (const s of wiz.querySelectorAll('.wiz-step')) s.hidden = Number(s.dataset.step) !== n;
-  for (const b of wiz.querySelectorAll('[data-go]')) {
-    const i = Number(b.dataset.go);
-    b.parentElement.className = i === n ? 'on' : i < n ? 'past' : '';
-  }
-  wiz.querySelector('[data-wiz=back]').hidden = n === 1;
-  wiz.querySelector('[data-wiz=cancel]').hidden = n > 1;
-  wiz.querySelector('[data-wiz=next]').hidden = n === 4;
-  wiz.querySelector('[data-wiz=queue]').hidden = n !== 4;
-  wiz.querySelector('[data-wiz=keys]').textContent = n === 4 ? 'queue' : 'review';
-  if (n === 4) $('#ticket-review').innerHTML = wizReview();
-  const focus = { 1: () => wiz.elements.body, 2: () => wiz.querySelector('#ingredient-pick input'), 3: () => wiz.querySelector('[name=grade]:checked') || wiz.querySelector('[name=grade]'),
-    4: () => wiz.querySelector('[data-wiz=queue]') }[n]();
-  focus?.focus();
+const isTimer = () => wiz.dataset.mode === 'timer';
+// Ready: something said, and (for a ticket) a model picked. Not: where it lacks, saying so.
+function wizReady() {
+  if (!wizBody()) { wiz.elements.body.focus(); toast('Say what should be cooked first'); return false; }
+  const ticket = !isTimer() || wiz.elements.what.value === 'ticket';
+  if (ticket && !wiz.querySelector('[name=grade]:checked')) { wiz.querySelector('[name=grade]').focus(); toast('Pick a model'); return false; }
+  return true;
 }
-// The last look: everything the order will be, each part a click from its step.
-function wizReview() {
-  const f = new FormData(wiz);
-  const picked = K.cookbook.ingredients.filter((i) => f.getAll('ingredient').includes(i.id));
-  const grade = f.get('grade') || 'simple';
-  const tasting = picked.filter((i) => i.tasting).at(-1)?.tasting || 'Read the report';
-  const edit = (n) => `<button type="button" class="link" data-go="${n}">Change</button>`;
-  return `<dt>What ${edit(1)}</dt><dd class="wiz-what">${md(linkNamed(wizBody()))}</dd>
-    <dt>Ingredients ${edit(2)}</dt><dd>${picked.length ? `<ol>${picked.map((i) => `<li><b>${esc(i.name)}</b> <span class="muted">${esc(i.about)}</span></li>`).join('')}</ol>` : '<span class="muted">None: the agent looks and answers, and changes no code.</span>'}</dd>
-    <dt>Grade ${edit(3)}</dt><dd>${esc(grade[0].toUpperCase() + grade.slice(1))} <span class="muted">· ${modelTag(K.kitchen.grades[grade])}</span></dd>
-    <dt>When it is ready</dt><dd>${esc(tasting)}</dd>`;
+// Most orders are a line or two: the text starts small and grows with what is written.
+const growText = (ta) => { ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight + 2, innerHeight * 0.45)}px`; };
+wiz.elements.body.addEventListener('input', (e) => growText(e.target));
+// Only the rows that apply: a timer's when and does; a ticket's model and ingredients
+// (not for a word to the chef); of when, only the fields its kind uses.
+function syncWiz() {
+  const timer = isTimer(), tell = timer && wiz.elements.what.value === 'tell';
+  wiz.querySelectorAll('.timer-only').forEach((el) => { if (el.id !== 'timer-missed') el.hidden = !timer; });
+  wiz.querySelectorAll('.ticket-only').forEach((el) => (el.hidden = tell));
+  const kind = wiz.elements.kind.value;
+  wiz.querySelectorAll('[data-kind]').forEach((el) => (el.hidden = !el.dataset.kind.split(' ').includes(kind)));
+  wiz.elements.body.placeholder = tell ? 'What to tell the chef: Remind me to …, or a job for the chef.' : "What should be cooked? Roughly where, and how we'll know it's done.";
 }
-function openTicket(prefill = '') {
+wiz.addEventListener('change', (e) => { if (e.target.matches('[name=kind], [name=what]')) syncWiz(); });
+function openTicket(prefill = '', mode = 'ticket') {
   wiz.reset();
+  wiz.dataset.mode = mode;
+  wiz.dataset.id = '';
+  $('#form-title').textContent = mode === 'timer' ? 'New timer' : 'New order ticket';
+  wiz.querySelector('[data-wiz=ok]').textContent = mode === 'timer' ? 'Set the timer' : 'Queue it';
+  wiz.querySelector('.timer-acts').hidden = true;
+  $('#timer-missed').hidden = true;
   $('#follows').textContent = '';
-  $('#ingredient-pick').innerHTML = K.cookbook.ingredients.map((i) => `<label><input type="checkbox" name="ingredient" value="${i.id}"><span><b>${esc(i.name)}</b>${i.about ? `<small>${esc(i.about)}</small>` : ''}</span></label>`).join('')
-    || '<p class="muted small">No ingredients in the cookbook yet.</p>';
+  $('#ingredient-pick').innerHTML = K.cookbook.ingredients.map((i) => `<label title="${esc(i.about || '')}"><input type="checkbox" name="ingredient" value="${i.id}"><span>${esc(i.name)}</span></label>`).join('')
+    || '<span class="muted small">None in the cookbook yet.</span>';
+  wiz.querySelector('.days').innerHTML = DAYS.map(([v, l]) => `<label class="day"><input type="checkbox" name="days" value="${v}"><span>${l.slice(0, 3)}</span></label>`).join('');
+  wiz.elements.kind.value = 'weekdays';
+  syncWiz();
   $('#new-ticket').showModal();
   for (const k of document.querySelectorAll('[data-mod-key]')) k.textContent = `${MOD}↵`;
-  wizGo(1);
   const ta = wiz.elements.body;
   if (prefill) { ta.value = prefill; ta.selectionStart = ta.selectionEnd = prefill.length; }
+  growText(ta);
+  ta.focus();
   showMentions(ta);
 }
-wiz.addEventListener('click', (e) => {
-  const go = e.target.closest('[data-go]');
-  if (go) return wizGo(Number(go.dataset.go));
-  const w = e.target.closest('[data-wiz]')?.dataset.wiz;
-  if (w === 'next') wizGo(Number(wiz.dataset.step) + 1);
-  if (w === 'back') wizGo(Number(wiz.dataset.step) - 1);
-});
+// A timer in the form: a new one, or one to change (and run, or delete: no pausing).
+function openTimer(id) {
+  const x = id && K.schedules.find((s) => s.id === id);
+  openTicket(x?.text || '', 'timer');
+  if (!x) return;
+  wiz.dataset.id = x.id;
+  $('#form-title').textContent = `Timer: ${x.title}`;
+  wiz.querySelector('[data-wiz=ok]').textContent = 'Save';
+  // One from before ("weekly", one day) opens as "on these days" with that day ticked.
+  const w = x.when.kind === 'weekly' ? { ...x.when, kind: 'days', days: [x.when.day || 'mon'] } : x.when;
+  const f = wiz.elements;
+  f.kind.value = w.kind;
+  for (const c of wiz.querySelectorAll('[name=days]')) c.checked = (w.days || []).includes(c.value);
+  if (w.every) f.every.value = w.every;
+  if (w.time) f.time.value = w.time;
+  if (w.at) f.at.value = new Date(new Date(w.at).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  wiz.querySelector(`[name=what][value=${x.what === 'tell' ? 'tell' : 'ticket'}]`).checked = true;
+  if (x.grade) wiz.querySelector(`[name=grade][value=${x.grade}]`).checked = true;
+  for (const c of wiz.querySelectorAll('[name=ingredient]')) c.checked = (x.ingredients || []).includes(c.value);
+  const acts = wiz.querySelector('.timer-acts');
+  acts.hidden = false;
+  for (const b of acts.querySelectorAll('[data-act]')) b.dataset.id = x.id;
+  const m = $('#timer-missed');
+  m.hidden = !x.missed;
+  if (x.missed) m.innerHTML = `${esc(missedLine(x)).replace(/^m/, 'M')}: the kitchen was closed. <button type="button" class="btn small" data-act="seen-schedule" data-id="${x.id}">Got it</button>`;
+  syncWiz();
+  growText(f.body);
+}
+// A timer's name: the first line of what it says, plainly (a name changed only when the text is).
+const titleOf = (text) => (text.split('\n').find((l) => l.trim()) || '').replace(/^[#>*\-\s]+/, '').replace(/[*_`]/g, '').trim().slice(0, 80);
+async function saveTimer() {
+  const f = wiz.elements, kind = f.kind.value;
+  const x = K.schedules.find((s) => s.id === wiz.dataset.id);
+  const text = f.body.value.trim();
+  const body = { id: x?.id, title: x && x.text.trim() === text ? x.title : titleOf(text), what: f.what.value, to: 'chef', text,
+    grade: wiz.querySelector('[name=grade]:checked')?.value, ingredients: [...wiz.querySelectorAll('[name=ingredient]:checked')].map((c) => c.value),
+    when: { kind, time: f.time.value, days: [...wiz.querySelectorAll('[name=days]:checked')].map((c) => c.value), every: f.every.value,
+      at: kind === 'once' && f.at.value ? new Date(f.at.value).toISOString() : undefined } };
+  const s = await post('/api/schedules', body);
+  $('#new-ticket').close();
+  toast(s.nextRun ? `Timer set: next ${when(s.nextRun)}` : 'Timer saved');
+}
 // By keys alone: Tab from choice to choice, Space or Enter picks one, ⌘↵
-// (Ctrl+Enter) goes to the last look, and from there queues it.
+// (Ctrl+Enter) queues it.
 wiz.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
     e.preventDefault();
-    return Number(wiz.dataset.step) === 4 ? wiz.requestSubmit(wiz.querySelector('[data-wiz=queue]')) : wizGo(4);
+    return wizReady() && wiz.requestSubmit(wiz.querySelector('[data-wiz=queue]'));
   }
   if (e.key === 'Enter' && e.target.matches('input[type=checkbox], input[type=radio]')) { e.preventDefault(); e.target.click(); }
 });
 wiz.addEventListener('submit', async (e) => {
   if (e.submitter?.value !== 'ok') return;
-  if (!wizBody() || !wiz.querySelector('[name=grade]:checked')) { e.preventDefault(); return wizGo(4); }
+  if (!wizReady()) return e.preventDefault();
+  if (isTimer()) { e.preventDefault(); return saveTimer().catch(() => {}); } // stays open on a refusal (post says why)
   const f = new FormData(e.target);
   const t = await post('/api/tickets', { body: f.get('body'), grade: f.get('grade'), ingredients: f.getAll('ingredient') });
   toast(`${t.id} is queued`);
@@ -1530,12 +1484,11 @@ const press = (el) => { if (!el) return false; el.click(); return true; };
 // Up and down the list that is on screen: tickets in the kitchen, or timers.
 function step(by) {
   if (route.view === 'crew') return false;
-  const [attr, view] = route.view === 'schedule' ? ['data-schedule', 'schedule'] : ['data-open', 'kitchen'];
+  const [attr, view] = ['data-open', 'kitchen'];
   const ids = [...document.querySelectorAll(`.page [${attr}]`)].map((r) => r.getAttribute(attr)).filter((x, i, a) => a.indexOf(x) === i);
   if (!ids.length) return false;
   const i = ids.indexOf(route.id);
   const to = i < 0 ? ids[by > 0 ? 0 : ids.length - 1] : ids[Math.max(0, Math.min(ids.length - 1, i + by))];
-  if (view === 'schedule') $('#schedule-pane').dataset.for = '';
   if (to !== route.id) go(view, to);
   document.querySelector(`.page [${attr}="${to}"]`)?.scrollIntoView({ block: 'nearest' });
   return true;
@@ -1562,7 +1515,6 @@ const KEYS = [
     ['1', 'The pass: the first that needs you', () => { needsOnly = true; showOnly = null; openFirst = true; go('kitchen'); }],
     ['2', 'Kitchen: every ticket', () => { needsOnly = false; showOnly = null; go('kitchen'); }],
     ['3', 'Chef', () => go('crew')],
-    ['4', 'Timers', () => go('schedule')],
     [',', 'Settings', () => go('settings')],
   ]],
   ['In the list', [
@@ -1572,19 +1524,19 @@ const KEYS = [
   ]],
   ['On the open ticket', [
     ['d', 'Done (when ready for review)', () => ticketOpen() && press(inDrawer('[data-act="served"].primary'))],
-    ['l', 'Later: done now, a follow-up at a time', () => ticketOpen() && press(inDrawer('[data-act="later-menu"]'))],
     ['f', 'Follow up, with your comments', null], // its own handler: it also works on the row under the mouse
     ['⇧R', 'Restart its agent', () => ticketOpen() && press(inDrawer('[data-act="restart"]'))],
     ['t', 'into its terminal', () => ticketOpen() && intoTerm()],
     ['r', 'its report', () => ticketOpen() && press(inDrawer('.tabs [data-tab="card"]'))],
+    ['c', 'its changes (the code)', () => ticketOpen() && press(inDrawer('.tabs [data-tab="changes"]'))],
     ['o', 'its order and notes', () => ticketOpen() && press(inDrawer('.tabs [data-tab="order"]'))],
     ['[', 'previous tab', () => ticketOpen() && tabStep(-1)],
     [']', 'next tab', () => ticketOpen() && tabStep(1)],
   ]],
   ['Write', [
     ['n', 'a new ticket', () => openTicket()],
+    ['⇧N', 'a new timer', () => openTimer()],
     ['m', 'a message to the chef', () => { go('crew'); setTimeout(() => $('#msg').focus()); }],
-    ['r', 'run the open timer now (Timers)', () => route.view === 'schedule' && press(sel('#schedule-pane [data-act="run-schedule"]'))],
     [`${MOD}↵`, 'send, add, save', null],
     ['Esc', 'leave the field (the text stays)', null],
   ]],

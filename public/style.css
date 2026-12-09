@@ -581,49 +581,70 @@ li:has(> .check), li:has(> p > .check) { list-style: none; margin-left: -1.3em; 
 body:has(#detail:not([hidden])) #board::after { opacity: 1; }
 body:has(#detail:not([hidden])) table.lines tr.on td { position: relative; z-index: 6; }
 
-/* The new order, step by step. */
-#new-ticket { width: min(620px, 94vw); }
-#ticket-form { gap: 14px; }
-/* The steps lie on top of each other, the hidden ones still taking their room: the form is as tall
-   as its tallest step, so Next stays under the mouse from step to step (next, next, next). */
-#ticket-form { display: grid; grid-template-columns: minmax(0, 1fr); }
-#ticket-form > .wiz-head { grid-row: 1; }
-#ticket-form > .wiz-step { grid-row: 2; grid-column: 1; max-height: 62vh; overflow-y: auto; }
-#ticket-form > .wiz-step[hidden] { display: flex !important; visibility: hidden; } /* over the global [hidden] */
-#ticket-form > .wiz-foot { grid-row: 3; }
-.wiz-head { display: flex; flex-direction: column; gap: 10px; }
-.wiz-head h2 { margin: 0; }
-.wiz-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; counter-reset: step; }
-.wiz-steps li { counter-increment: step; border-top: 3px solid var(--line); }
-.wiz-steps li.past { border-top-color: #E2B990; }
-.wiz-steps li.on { border-top-color: var(--copper); }
-.wiz-steps button { all: unset; cursor: pointer; display: block; padding-top: 5px; font-size: 12.5px; color: var(--muted); }
-.wiz-steps button::before { content: counter(step) ' '; font-variant-numeric: tabular-nums; }
-.wiz-steps li.on button { color: var(--ink); font-weight: 600; }
-.wiz-steps button:focus-visible { outline: 2px solid var(--copper); outline-offset: 2px; border-radius: 3px; }
-.wiz-step { display: flex; flex-direction: column; gap: 8px; min-height: 230px; }
-.wiz-ask { margin: 0; font: 600 17px var(--serif); }
-.wiz-note { margin: -4px 0 2px; }
-.wiz-foot { border-top: 1px solid var(--line); padding-top: 12px; }
-.wiz-foot [hidden] { display: none; }
-.ing-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; max-height: 52vh; overflow: auto; padding: 2px; }
-.grade-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.ing-cards label, .grade-cards label { cursor: pointer; display: flex; position: relative; }
-.ing-cards input, .grade-cards input { position: absolute; opacity: 0; pointer-events: none; }
-.ing-cards span, .grade-cards span { flex: 1; display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
-.ing-cards b, .grade-cards b { font-size: 13.5px; }
-.ing-cards small, .grade-cards small { color: var(--muted); font-size: 12.5px; line-height: 1.35; }
-.grade-cards code { align-self: flex-start; font-size: 12px; color: var(--copper); background: none; padding: 0; }
-.grade-cards span { padding: 14px; gap: 5px; }
-.ing-cards span:hover, .grade-cards span:hover { border-color: #D9C6AE; }
-.ing-cards input:checked + span, .grade-cards input:checked + span { border-color: var(--copper); background: var(--copper-soft); box-shadow: inset 0 0 0 1px var(--copper); }
-.ing-cards input:checked + span b::before { content: '✓ '; color: var(--copper); }
-.ing-cards input:focus-visible + span, .grade-cards input:focus-visible + span { outline: 2px solid var(--copper); outline-offset: 2px; }
-.wiz-review { display: grid; grid-template-columns: 130px 1fr; gap: 10px 14px; margin: 0; }
-.wiz-review dt { font-size: 12.5px; font-weight: 600; color: var(--muted); display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
-.wiz-review dd { margin: 0; min-width: 0; }
-.wiz-review ol { margin: 0; padding-left: 18px; }
-.wiz-what { max-height: 26vh; overflow: auto; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
-.wiz-what > :first-child { margin-top: 0; } .wiz-what > :last-child { margin-bottom: 0; }
+/* The new order, on one page: the text, then a row for the model and one for the ingredients. */
+#new-ticket { width: min(620px, 94vw); padding: 22px 24px 18px; }
+#ticket-form { gap: 12px; }
+#ticket-form h2 { margin: 0 0 2px; }
+#ticket-form textarea { resize: none; min-height: 72px; line-height: 1.45; }
+.opt-row { display: flex; align-items: flex-start; gap: 14px; }
+.opt-label { width: 84px; flex: none; font-size: 12.5px; font-weight: 600; color: var(--muted); padding-top: 8px; } /* level with the first line of choices */
+/* Picked: filled, copper. In focus (by the keyboard): a thin dark ring. Never one for the other. */
+.opt-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; background: #fff; padding: 2px; gap: 2px; }
+.opt-seg label, .opt-chips label { position: relative; cursor: pointer; display: flex; }
+.opt-seg input, .opt-chips input { position: absolute; opacity: 0; pointer-events: none; }
+.opt-seg span { padding: 5px 12px; border-radius: 7px; font-size: 13px; color: var(--ink); display: inline-flex; gap: 6px; align-items: baseline; }
+.opt-seg code { font-size: 11.5px; color: var(--muted); background: none; padding: 0; }
+.opt-seg span:hover { background: var(--wall); }
+.opt-seg input:checked + span { background: var(--copper); color: #fff; }
+.opt-seg input:checked + span code { color: rgba(255, 255, 255, .8); }
+.opt-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.opt-chips span { padding: 5px 12px; border: 1px solid var(--line); border-radius: 99px; background: #fff; font-size: 13px; color: var(--ink); }
+.opt-chips span:hover { border-color: #D9C6AE; }
+.opt-chips input:checked + span { background: var(--copper-soft); border-color: var(--copper); color: #8A4D1E; }
+/* A circle always there, empty or ticked: ticking one changes nothing of its size. */
+.opt-chips span { display: inline-flex; align-items: center; gap: 6px; padding-left: 8px; }
+.opt-chips span::before { content: ''; width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid #CDBDA8; flex: none;
+  display: inline-flex; align-items: center; justify-content: center; font-size: 10px; line-height: 1; color: #fff; }
+.opt-chips input:checked + span::before { content: '✓'; background: var(--copper); border-color: var(--copper); }
+.opt-seg input:focus-visible + span, .opt-chips input:focus-visible + span { outline: 2px solid #6B5E50; outline-offset: 2px; }
+.wiz-foot { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 4px; }
 button.link { all: unset; cursor: pointer; color: var(--copper); font-size: 12px; font-weight: 400; }
 button.link:hover { text-decoration: underline; }
+
+/* The pass: the open ticket in the page, beside the list, as a timer is on the Timers page. */
+.pass-pane { overflow: hidden; }
+.pass-empty { flex: 1; display: flex; flex-direction: column; }
+.drawer.docked { position: static; width: auto; flex: 1; min-height: 0; border-left: 0; box-shadow: none; z-index: auto; }
+
+/* A field in use: its border turns copper with a soft glow, not the browser's ring around it. */
+:is(input:not([type=checkbox], [type=radio], [type=range]), textarea, select):focus-visible { outline: none; border-color: var(--copper); box-shadow: 0 0 0 3px rgba(194, 119, 58, .16); }
+.term :is(input, textarea):focus-visible { box-shadow: none; }
+/* A button in focus (the keyboard's): a copper ring, not the browser's blue one. */
+.btn:focus-visible { outline: 2px solid var(--copper); outline-offset: 2px; }
+/* In the new order the # list opens downward, under the text (over the choices): above, the
+   form ends. */
+#ticket-form .mentions.float { bottom: auto; top: calc(100% + 4px); left: 0; right: 0; }
+#new-ticket { overflow: visible; } /* the # list may reach past its foot */
+
+/* The sidebar's first thing: a new order (N), the most done. A menu item like the
+   others, only its plus in copper. */
+.new-order { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 9px 10px; margin-bottom: 8px; border-radius: 9px; cursor: pointer;
+  color: var(--ink); font-weight: 500; }
+.new-order:hover { background: rgba(255, 255, 255, .6); }
+.new-order:focus-visible { outline: 2px solid #6B5E50; outline-offset: 2px; }
+.new-order .nav-icon { color: var(--copper); }
+.new-order span:nth-child(2) { flex: 1; }
+
+/* A timer in the form: when it runs, what it does, and (a timer that exists) its own buttons. */
+.when-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.when-pick select, .when-pick input { font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; background: #fff; }
+.when-pick input[name=every] { width: 56px; }
+.when-pick .days { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.when-pick .day { position: relative; }
+.when-pick .day span { padding: 4px 8px; }
+.timer-acts { display: inline-flex; gap: 8px; margin-right: 8px; }
+#new-ticket .missed { margin: 0; max-width: none; }
+
+/* A filter with nothing in it: where the list would be, as wide as it. */
+.empty-filter { max-width: 1100px; box-sizing: border-box; padding: 16px 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--muted); font-size: 14px; }
+.empty-filter .link { font-size: 14px; margin-left: 6px; }

@@ -31,7 +31,7 @@ For the patron:
   lpf timer "<when>" ticket "title" ["description"] [--classic|--exquisite]
                                                  a timer that puts a ticket on the rail
   lpf timer "<when>" tell "name" "message"       a timer that tells the chef something
-  lpf timer run|pause|resume|delete <timer>      run one now, pause or resume it, or delete it
+  lpf timer run|delete <timer>                    run one now, or delete it
   lpf timer seen <timer>                         clear a timer's "missed" mark
   lpf remind "<when>" "message"                  a reminder: a timer that tells the chef "Remind the patron: …"
       <when>, once:      in 2h · in 30m · 18:00 · tomorrow 09:00 · once 2026-12-24 09:00
@@ -243,17 +243,11 @@ Next:  lpf serve   then   lpf open`);
   }
   case 'timer': {
     const [first, id] = args;
-    if (['run', 'pause', 'resume', 'delete', 'seen'].includes(first)) {
+    if (['run', 'delete', 'seen'].includes(first)) {
       if (!id) die(`usage: lpf timer ${first} <timer>`);
       if (first === 'run') { const x = await call('POST', '/api/schedules/run', { id }); console.log(`Ran ${id}: ${x.lastResult}`); break; }
       if (first === 'seen') { await call('POST', '/api/schedules/seen', { id }); console.log(`${id} is no longer marked missed.`); break; }
-      if (first === 'delete') { await call('POST', '/api/schedules/delete', { id }); console.log(`Deleted ${id}.`); break; }
-      const { schedules } = await call('GET', '/api/state');
-      const x = schedules.find((s) => s.id === id);
-      if (!x) die(`no timer ${id}`);
-      if (x.enabled !== (first === 'resume')) await call('POST', '/api/schedules/toggle', { id });
-      console.log(`${id} is ${first === 'resume' ? 'on' : 'paused'}.`);
-      break;
+      await call('POST', '/api/schedules/delete', { id }); console.log(`Deleted ${id}.`); break;
     }
     const usage = 'usage: lpf timer "<when>" ticket "title" ["description"] [--classic|--exquisite]\n   or: lpf timer "<when>" tell "name" "message"';
     const grade = ['simple', 'classic', 'exquisite'].find((g) => args.includes(`--${g}`)) || 'simple';

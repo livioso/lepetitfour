@@ -17,13 +17,13 @@
     <div class="brand">
       <div>
         <h1>Le Petit Four</h1>
-        <p class="sub">A brigade of coding agents</p>
+        <p class="sub">Agentic AI Fine Dining</p>
       </div>
     </div>
+    <button class="new-order" data-act="new-ticket"><span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span>New order</span><kbd class="k">N</kbd></button>
     <a class="nav-item" href="#/needs" data-nav="needs"><span class="nav-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8 12.5l2.7 2.7L16 9.8"/></svg></span><span>The pass</span><span class="badge hot" id="badge-needs" hidden></span></a>
     <a class="nav-item" href="#/kitchen" data-nav="kitchen"><span class="nav-icon"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="4.5" height="15" rx="1"/><rect x="9.75" y="4.5" width="4.5" height="10" rx="1"/><rect x="16" y="4.5" width="4.5" height="6.5" rx="1"/></svg></span><span>Kitchen</span><span class="badge soft" id="badge-kitchen" hidden></span></a>
     <a class="nav-item" href="#/crew" data-nav="crew"><span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M4 5h16v10H9l-5 4z"/></svg></span><span>Chef</span><span class="badge" id="badge-crew" hidden></span></a>
-    <a class="nav-item" href="#/schedule" data-nav="schedule"><span class="nav-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span><span>Timers</span><span class="badge soft" id="badge-schedule" hidden></span></a>
     <div class="side-foot">
       <button class="btn small warn" id="resume" hidden>Resume paused agents</button>
       <a class="nav-item" role="button" tabindex="0" style="cursor:pointer" data-act="keys"><span class="nav-icon"><svg viewBox="0 0 24 24"><rect x="3" y="6.5" width="18" height="11" rx="2"/><path d="M7 10.5h.01M10.5 10.5h.01M14 10.5h.01M17 10.5h.01M8 14h8"/></svg></span><span>Keys</span><kbd class="k">?</kbd></a>
@@ -53,18 +53,19 @@
     </section>
 
 
-    <!-- Timers (internally: schedule): what the kitchen does on its own, at set times -->
-    <section class="view split" id="view-schedule" hidden>
-      <aside class="list">
-        <header class="list-head"><h2>Timers</h2><button class="btn small" data-act="new-schedule">+ New</button></header>
-        <div id="schedule-list"></div>
-      </aside>
-      <div class="pane" id="schedule-pane"></div>
-    </section>
-
     <!-- Settings: the kitchen's config, the editable part live -->
     <section class="view" id="view-settings" hidden>
       <div class="pane" id="settings-pane"></div>
+    </section>
+
+    <!-- The pass: what needs the patron, as an inbox (as the timers are): the list,
+         and the open ticket beside it, in the page. -->
+    <section class="view split" id="view-pass" hidden>
+      <aside class="list">
+        <header class="list-head"><h2>The pass</h2><span class="muted small" id="pass-count"></span></header>
+        <div id="pass-list"></div>
+      </aside>
+      <div class="pane pass-pane" id="pass-pane"><div class="pass-empty" id="pass-empty"></div></div>
     </section>
 
     <!-- Kitchen: the line -->
@@ -78,54 +79,58 @@
 
   <aside class="drawer" id="detail" hidden></aside>
 
-  <!-- A new order, step by step: what, then how (ingredients, grade), then a
-       last look before it is queued. ⌘↵ goes to the last look from any step. -->
+  <!-- A new order, on one page: what, which model, and the ingredients (if any).
+       ⌘↵ queues it; nothing moves while you pick. A timer is the same form, with
+       when it runs and what it does (a ticket, or a word to the chef). -->
   <dialog id="new-ticket">
-    <form method="dialog" id="ticket-form" data-step="1" novalidate>
-      <header class="wiz-head">
-        <h2>New order ticket</h2>
-        <ol class="wiz-steps">
-          <li><button type="button" data-go="1">What</button></li>
-          <li><button type="button" data-go="2">Ingredients</button></li>
-          <li><button type="button" data-go="3">Grade</button></li>
-          <li><button type="button" data-go="4">Review</button></li>
-        </ol>
-      </header>
-
-      <section class="wiz-step" data-step="1">
-        <p class="wiz-ask">What should be cooked?</p>
-        <div class="compose">
-          <textarea name="body" rows="7" placeholder="What to change, roughly where, and how we'll know it's done."></textarea>
-          <div class="mentions float" id="mentions"></div>
+    <form method="dialog" id="ticket-form" novalidate>
+      <h2 id="form-title">New order ticket</h2>
+      <p class="missed timer-only" id="timer-missed" hidden></p>
+      <div class="compose">
+        <textarea name="body" rows="3" placeholder="What should be cooked? Roughly where, and how we'll know it's done."></textarea>
+        <div class="mentions float" id="mentions"></div>
+      </div>
+      <div class="follows muted small" id="follows"></div>
+      <div class="opt-row timer-only">
+        <span class="opt-label">When</span>
+        <div class="when-pick">
+          <select name="kind">
+            <option value="once">Once</option><option value="daily">Every day</option><option value="weekdays">Weekdays</option>
+            <option value="days">On these days</option><option value="hours">Every few hours</option>
+          </select>
+          <span data-kind="days" class="days"></span>
+          <span data-kind="hours">every <input name="every" type="number" min="1" max="24" value="4"> hours, from</span>
+          <span data-kind="daily weekdays days hours"><input name="time" type="time" value="09:00"></span>
+          <span data-kind="once"><input name="at" type="datetime-local"></span>
         </div>
-        <div class="follows muted small" id="follows"></div>
-      </section>
-
-      <section class="wiz-step" data-step="2" hidden>
-        <p class="wiz-ask">How should it be cooked?</p>
-        <div class="ing-cards" id="ingredient-pick"></div>
-      </section>
-
-      <section class="wiz-step" data-step="3" hidden>
-        <p class="wiz-ask">Which model?</p>
-        <div class="grade-cards">
-          <label><input type="radio" name="grade" value="simple"><span><b>Simple</b><code data-model="simple"></code></span></label>
-          <label><input type="radio" name="grade" value="classic"><span><b>Classic</b><code data-model="classic"></code></span></label>
-          <label><input type="radio" name="grade" value="exquisite"><span><b>Exquisite</b><code data-model="exquisite"></code></span></label>
+      </div>
+      <div class="opt-row timer-only">
+        <span class="opt-label">Does</span>
+        <div class="opt-seg">
+          <label><input type="radio" name="what" value="ticket" checked><span>Queues it as a ticket</span></label>
+          <label><input type="radio" name="what" value="tell"><span>Tells the chef</span></label>
         </div>
-      </section>
-
-      <section class="wiz-step" data-step="4" hidden>
-        <p class="wiz-ask">Ready to queue?</p>
-        <dl class="wiz-review" id="ticket-review"></dl>
-      </section>
-
+      </div>
+      <div class="opt-row ticket-only">
+        <span class="opt-label">Model</span>
+        <div class="opt-seg" id="grade-pick">
+          <label><input type="radio" name="grade" value="simple"><span>Simple <code data-model="simple"></code></span></label>
+          <label><input type="radio" name="grade" value="classic"><span>Classic <code data-model="classic"></code></span></label>
+          <label><input type="radio" name="grade" value="exquisite"><span>Exquisite <code data-model="exquisite"></code></span></label>
+        </div>
+      </div>
+      <div class="opt-row ticket-only">
+        <span class="opt-label">Ingredients</span>
+        <div class="opt-chips" id="ingredient-pick"></div>
+      </div>
       <footer class="row wiz-foot">
-        <button type="button" class="btn ghost" data-wiz="back">← Back</button>
-        <button class="btn ghost" value="cancel" formnovalidate data-wiz="cancel">Cancel</button>
-        <span class="muted small form-keys"><kbd class="k" data-mod-key>⌘↵</kbd> <span data-wiz="keys">review</span> · <kbd class="k">Esc</kbd> cancel</span>
-        <button type="button" class="btn" data-wiz="next">Next →</button>
-        <button class="btn primary" value="ok" data-wiz="queue">Queue it<kbd class="k" data-mod-key>⌘↵</kbd></button>
+        <button class="btn ghost" value="cancel" formnovalidate data-wiz="cancel">Cancel<kbd class="k">Esc</kbd></button>
+        <span class="form-keys"></span>
+        <span class="timer-acts" hidden>
+          <button type="button" class="btn ghost" data-act="delete-schedule">Delete</button>
+          <button type="button" class="btn" data-act="run-schedule">Run now</button>
+        </span>
+        <button class="btn primary" value="ok" data-wiz="queue"><span data-wiz="ok">Queue it</span><kbd class="k" data-mod-key>⌘↵</kbd></button>
       </footer>
     </form>
   </dialog>

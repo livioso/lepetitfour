@@ -1,5 +1,5 @@
 // The board in a real browser (headless Chrome), against a throwaway kitchen:
-// it loads clean, the new order form walks its four steps, and the board
+// it loads clean, the new order form (one page) queues an order, and the board
 // follows the kitchen live. Skipped where no Chrome is found.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,8 +8,6 @@ import { startKitchen, ticketAt, until } from './support/kitchen.mjs';
 import { chrome, openPage } from './support/browser.mjs';
 
 const skip = chrome() ? false : 'no Chrome on this machine';
-const step = (p) => p.eval('Number(document.querySelector("#ticket-form").dataset.step)');
-const stepOf = step;
 const shown = (p, sel) => p.eval(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); return !!el && !el.hidden && el.getClientRects().length > 0; })()`);
 const toast = (p, text) => p.until(`(document.querySelector('#toast')?.textContent || '').includes(${JSON.stringify(text)})`, `the toast "${text}"`);
 
@@ -51,63 +49,67 @@ describe('the board', { skip, concurrency: false }, () => {
     assert.equal(await p.eval('!!document.querySelector(".first-order a[href=\'#/chef\']")'), false);
   });
 
-  test('the new order form opens on step 1, What', async () => {
+  test('the new order form opens on one page: the text in focus, the model and the ingredients beside', async () => {
     await p.click('[data-act=new-ticket]');
     await p.until('document.querySelector("#new-ticket").open', 'the form to open');
-    assert.equal(await step(p), 1);
     assert.equal(await p.eval('document.activeElement?.name'), 'body');
-    assert.ok(!(await shown(p, '[data-wiz=back]')));
+    assert.ok(await shown(p, '#grade-pick'));
+    assert.ok(await shown(p, '#ingredient-pick input + span'));
     assert.ok(await shown(p, '[data-wiz=cancel]'));
+    assert.ok(await shown(p, '[data-wiz=queue]'), 'Queue it, always there');
+    assert.equal(await p.eval('document.querySelectorAll(".wiz-steps, .wiz-step, [data-wiz=next]").length'), 0, 'no steps, no Next');
   });
 
-  test('with nothing said, Next stays on What', async () => {
-    await p.click('[data-wiz=next]');
-    assert.equal(await step(p), 1);
+  test('with nothing said, Queue it is refused, and says why', async () => {
+    await p.click('[data-wiz=queue]');
     await toast(p, 'Say what should be cooked first');
-  });
-
-  test('said, it goes on to Ingredients, then Grade', async () => {
-    await p.type('#ticket-form [name=body]', 'Fix the **login** page\n\nIt loops after a bad password.');
-    await p.click('[data-wiz=next]');
-    assert.equal(await step(p), 2);
-    assert.ok(await shown(p, '[data-wiz=back]'));
-    await p.click('[data-wiz=next]');
-    assert.equal(await step(p), 3);
+    assert.ok(await p.eval('document.querySelector("#new-ticket").open'));
   });
 
   test('no model is picked for the patron', async () => {
     assert.equal(await p.eval('document.querySelectorAll("#ticket-form [name=grade]:checked").length'), 0);
-    assert.equal(await p.eval('document.querySelectorAll("#ticket-form [name=grade]").length'), 3);
+    assert.equal(await p.eval('document.querySelectorAll("#grade-pick [name=grade]").length'), 3);
   });
 
-  test('with no model, Review is refused: it stays on Grade', async () => {
-    await p.click('[data-go="4"]');
-    assert.equal(await step(p), 3);
+  test('said, but no model: refused, and the model is in focus', async () => {
+    await p.type('#ticket-form [name=body]', 'Fix the **login** page\n\nIt loops after a bad password.');
+    await p.click('[data-wiz=queue]');
     await toast(p, 'Pick a model');
+    assert.equal(await p.eval('document.activeElement?.name'), 'grade');
+    assert.ok(await p.eval('document.querySelector("#new-ticket").open'));
   });
 
-  test('a model picked, Review shows what will be queued', async () => {
-    await p.click('#ticket-form [name=grade][value=classic]');
-    await p.click('[data-wiz=next]');
-    assert.equal(await step(p), 4);
-    const review = await p.text('#ticket-review');
-    assert.match(review, /Fix the login page/);
-    assert.match(review, /Classic/i);
-    assert.ok(await shown(p, '[data-wiz=queue]'));
-    assert.ok(!(await shown(p, '[data-wiz=next]')));
+  test('the text grows with what is written, from a few lines', async () => {
+    const h = () => p.eval('document.querySelector("#ticket-form [name=body]").getBoundingClientRect().height');
+    const before = await h();
+    assert.ok(before < 110, `small to begin with (${before}px)`);
+    await p.type('#ticket-form [name=body]', '\nmore\nand more\nand more\nand more');
+    await p.eval('document.querySelector("#ticket-form [name=body]").dispatchEvent(new Event("input", { bubbles: true })); true');
+    assert.ok(await h() > before, 'taller');
+    await p.eval('const t = document.querySelector("#ticket-form [name=body]"); t.value = t.value.split("\\n").slice(0, 3).join("\\n"); true');
   });
 
-  test('Back goes back a step, and the steps in the header go anywhere', async () => {
-    await p.click('[data-wiz=back]');
-    assert.equal(await step(p), 3);
-    await p.click('[data-go="1"]');
-    assert.equal(await step(p), 1);
-    assert.match(await p.eval('document.querySelector("#ticket-form [name=body]").value'), /login/, 'what was said is kept');
-    await p.click('[data-go="4"]');
-    assert.equal(await step(p), 4);
+  test('ticking an ingredient does not change its size', async () => {
+    const w = () => p.eval('document.querySelector("#ingredient-pick span").getBoundingClientRect().width');
+    const before = await w();
+    await p.click('#ingredient-pick input');
+    assert.equal(await w(), before);
+    await p.click('#ingredient-pick input');
+  });
+
+  test('picked looks picked; in focus looks otherwise', async () => {
+    await p.click('#grade-pick [value=classic]');
+    const look = (sel) => p.eval(`(() => { const s = getComputedStyle(document.querySelector('${sel}')); return [s.backgroundColor, s.outlineStyle]; })()`);
+    const [pickedBg] = await look('#grade-pick [value=classic] + span');
+    await p.eval('document.querySelector("#ingredient-pick input").focus(); true');
+    await p.key('Tab'); await p.key('Tab', { modifiers: 8 }); // by the keyboard, so it is :focus-visible
+    const [focusBg, focusOutline] = await look('#ingredient-pick input + span');
+    assert.notEqual(focusBg, pickedBg, 'focus is not a fill');
+    assert.notEqual(focusOutline, 'none', 'focus is a ring');
   });
 
   test('Queue it: the order is on the board, with its grade', async () => {
+    await p.click('#grade-pick [value=classic]');
     await p.click('[data-wiz=queue]');
     await p.until('!document.querySelector("#new-ticket").open', 'the form to close');
     await toast(p, 'is queued');
@@ -125,7 +127,6 @@ describe('the board', { skip, concurrency: false }, () => {
   test('opened again, the form starts fresh', async () => {
     await p.click('[data-act=new-ticket]');
     await p.until('document.querySelector("#new-ticket").open');
-    assert.equal(await step(p), 1);
     assert.equal(await p.eval('document.querySelector("#ticket-form [name=body]").value'), '');
     assert.equal(await p.eval('document.querySelectorAll("#ticket-form [name=grade]:checked").length'), 0);
     await p.click('[data-wiz=cancel]');
@@ -140,26 +141,17 @@ describe('the board', { skip, concurrency: false }, () => {
     await p.until('!document.querySelector("#new-ticket").open', 'Escape to close it');
   });
 
-  test('Next stays under the mouse from step to step, and Queue it takes its place', async () => {
+  test('⌘↵ queues it from the text', async () => {
     await p.click('[data-act=new-ticket]');
     await p.until('document.querySelector("#new-ticket").open', 'the form');
-    await p.type('#ticket-form [name=body]', 'next, next, next');
-    // A kitchen with many ingredients: step 2 is the tallest.
-    await p.eval(`(() => { const box = document.querySelector('#ingredient-pick'); const c = box.querySelector('label'); for (let i = 0; i < 10; i++) { const x = c.cloneNode(true); x.querySelector('input').value = 'extra-' + i; box.append(x); } return true; })()`);
-    const at = (sel) => p.eval(`(() => { const r = document.querySelector('${sel}').getBoundingClientRect(); return [Math.round(r.top), Math.round(r.right), Math.round(r.left)]; })()`);
-    const first = await at('[data-wiz=next]');
-    for (const step of [2, 3]) {
-      await p.click('[data-wiz=next]');
-      assert.equal(await stepOf(p), step);
-      assert.deepEqual(await at('[data-wiz=next]'), first, `step ${step}`);
-    }
-    await p.eval('document.querySelector(".grade-cards input").click()');
-    await p.click('[data-wiz=next]');
-    const [top, right, left] = await at('[data-wiz=queue]');
-    assert.equal(top, first[0]); assert.equal(right, first[1]);
-    assert.ok(left <= first[2], 'where Next was, Queue it is');
-    await p.key('Escape', { keyCode: 27 });
+    await p.type('#ticket-form [name=body]', 'quick one');
+    await p.click('#grade-pick [value=simple]');
+    await p.eval('document.querySelector("#ticket-form [name=body]").focus(); true');
+    await p.key('Enter', { keyCode: 13, modifiers: 4 });
     await p.until('!document.querySelector("#new-ticket").open', 'the form to close');
+    await toast(p, 'is queued');
+    const q = await until(async () => (await k.state()).state.tasks.find((x) => x.title === 'quick one'), { what: 'the order' });
+    await k.post(`/api/tasks/${q.id}/served`); // out of the way: the kitchen has two places
   });
 
   test('an order from elsewhere (the CLI, an agent) shows up live', async () => {
@@ -208,10 +200,87 @@ describe('the board', { skip, concurrency: false }, () => {
     await until(async () => (await k.task(a.id)).agent?.status === 'idle' || (await k.task(a.id)).agent?.status === 'working', { what: 'cooking' });
     await k.post('/api/report', { id: a.id, kind: 'done', text: 'done' });
     await p.until('window.__badges.at(-1) >= 1', 'a badge');
-    const summary = await p.eval('Number(document.querySelector("#summary .filter.pass b").textContent)');
+    const summary = await p.eval('Number(document.querySelector("#summary .filter[data-f=needs] b").textContent)');
     assert.equal(await p.eval('window.__badges.at(-1)'), summary, 'the same number as "needs you"');
     for (const t of (await k.api('GET', '/api/state')).body.state.tasks.filter((x) => x.station !== 'served')) await k.post(`/api/tasks/${t.id}/served`);
     await p.until('window.__badges.at(-1) === 0', 'the badge cleared');
+  });
+
+  test('# in a new order lists the orders, in sight: not cut off by the form', async () => {
+    await p.goto(`${k.url}/#/kitchen`);
+    await p.until('!!document.querySelector("#board tr[data-open]")', 'an order on the board');
+    await p.key('n');
+    await p.until('document.querySelector("#new-ticket").open', 'the form');
+    await p.type('#ticket-form textarea', 'as in #');
+    await p.eval('document.querySelector("#ticket-form textarea").dispatchEvent(new Event("input", { bubbles: true })); true');
+    await p.until('!!document.querySelector("#mentions [data-mention]")', 'the list');
+    // Every entry is where a click lands on it, inside the form.
+    const seen = await p.eval(`[...document.querySelectorAll('#mentions [data-mention]')].every((b) => { const r = b.getBoundingClientRect(); const f = document.querySelector('#new-ticket').getBoundingClientRect();
+      return r.top >= f.top && r.bottom <= f.bottom && document.elementFromPoint(r.left + 20, r.top + r.height / 2)?.closest('[data-mention]') === b; })`);
+    assert.ok(seen, 'each entry in sight');
+    await p.key('Escape');
+    await p.eval('document.querySelector("#new-ticket").open && document.querySelector("#new-ticket").close(); true');
+  });
+
+  test('⇧N writes a new timer in the same form as an order, with when and what it does', async () => {
+    await p.goto(`${k.url}/#/kitchen`);
+    await p.until('!!document.querySelector("#summary b")', 'the board');
+    assert.match(await p.text('#board .prep-foot'), /⇧N/);
+    assert.equal(await p.eval('!!document.querySelector(\'[data-nav="schedule"]\')'), false, 'no Timers page in the nav');
+    await p.key('N', { code: 'KeyN', keyCode: 78, modifiers: 8 });
+    await p.until('document.querySelector("#new-ticket").open && document.querySelector("#ticket-form").dataset.mode === "timer"', 'the form, for a timer');
+    assert.equal(await p.text('#form-title'), 'New timer');
+    assert.ok(await shown(p, '.when-pick'));
+    assert.ok(await shown(p, '#grade-pick'));
+    // A word to the chef has no model, no ingredients.
+    await p.click('[name=what][value=tell]');
+    assert.ok(!(await shown(p, '#grade-pick')));
+    await p.click('[name=what][value=ticket]');
+    await p.type('#ticket-form [name=body]', 'Update the dependencies\n\nAnd run the tests.');
+    await p.click('#grade-pick [value=classic]');
+    await p.click('#ingredient-pick input[value=worktree]');
+    await p.eval('const f = document.querySelector("#ticket-form"); f.kind.value = "daily"; f.kind.dispatchEvent(new Event("change", { bubbles: true })); f.time.value = "07:30"; true');
+    await p.click('[data-wiz=queue]');
+    await p.until('!document.querySelector("#new-ticket").open', 'the form to close');
+    await toast(p, 'Timer set');
+    const x = (await k.state()).schedules.find((y) => y.title === 'Update the dependencies');
+    assert.ok(x, 'the timer, named by its first line');
+    assert.deepEqual([x.what, x.grade, x.ingredients, x.when.kind, x.when.time], ['ticket', 'classic', ['worktree'], 'daily', '07:30']);
+  });
+
+  test('a timer in Mise en place opens in the form, as it is; Save keeps the change', async () => {
+    const x = (await k.state()).schedules.find((y) => y.title === 'Update the dependencies');
+    await p.until(`!!document.querySelector('#board [data-schedule="${x.id}"]')`, 'its row');
+    await p.click(`#board [data-schedule="${x.id}"] td.title`);
+    await p.until('document.querySelector("#new-ticket").open', 'the form');
+    assert.match(await p.text('#form-title'), /Timer: Update the dependencies/);
+    assert.equal(await p.eval('document.querySelector("#ticket-form [name=body]").value'), x.text);
+    assert.equal(await p.eval('document.querySelector("#grade-pick [value=classic]").checked'), true);
+    assert.equal(await p.eval('document.querySelector("#ingredient-pick [value=worktree]").checked'), true);
+    assert.ok(await shown(p, '.timer-acts [data-act=run-schedule]'));
+    await p.eval('document.querySelector("#ticket-form").time.value = "08:15"; true');
+    await p.click('[data-wiz=queue]');
+    await p.until('!document.querySelector("#new-ticket").open', 'the form to close');
+    const y = (await k.state()).schedules.find((z) => z.id === x.id);
+    assert.equal(y.when.time, '08:15');
+    assert.equal(y.title, 'Update the dependencies', 'the same name: the text did not change');
+  });
+
+  test('a link to a timer (#/schedule/<id>) opens it in the form, over the kitchen', async () => {
+    const x = (await k.state()).schedules.find((y) => y.title === 'Update the dependencies');
+    await p.goto(`${k.url}/#/schedule/${x.id}`);
+    await p.until(`document.querySelector("#new-ticket").open && document.querySelector("#ticket-form").dataset.id === "${x.id}"`, 'the timer in the form');
+    assert.equal(await p.eval('location.hash'), '#/kitchen');
+    await p.key('Escape', { keyCode: 27 });
+  });
+
+  test('New order, first in the sidebar, opens the form', async () => {
+    await p.until('!document.querySelector("#new-ticket").open', 'closed');
+    await p.click('.side .new-order');
+    await p.until('document.querySelector("#new-ticket").open && document.querySelector("#ticket-form").dataset.mode === "ticket"', 'the order form');
+    assert.equal(await p.text('#form-title'), 'New order ticket');
+    assert.ok(!(await shown(p, '.when-pick')), 'no when for an order');
+    await p.key('Escape', { keyCode: 27 });
   });
 
   test('no errors along the way', () => {

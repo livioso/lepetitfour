@@ -46,6 +46,14 @@ describe('reviewing the code', { skip, concurrency: false }, () => {
     assert.deepEqual(nos, ['', '1']);
   });
 
+  test('C opens the Changes tab, as T, R and O open theirs', async () => {
+    await p.key('o');
+    await p.until('document.querySelector(\'#detail .tabs [data-tab="order"]\').classList.contains("on")', 'the order tab');
+    await p.key('c');
+    await p.until('document.querySelector(\'#detail .tabs [data-tab="changes"]\').classList.contains("on") && !!document.querySelector("[data-dfile]")', 'the changes tab');
+    assert.equal(await p.text('#detail .tabs [data-tab="changes"] kbd'), 'C', 'the key is shown on the tab');
+  });
+
   test('a comment on a line, with a word to go with it, goes to the agent as one message', async () => {
     await p.click('[data-dfile="src/date.js"] .ln.add[data-line="2"] .cmt');
     await p.until('!document.querySelector(".comment-pop").hidden', 'the comment box');

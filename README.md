@@ -9,7 +9,7 @@ Run a few coding agents at once and review their work. Built on [herdr](https://
 ## How it works
 
 - **Kitchen:** every ticket and what its agent is doing: queued, cooking, ready for you, done.
-- **The pass:** what waits on you. Each agent writes a short report with screenshots and proof; you call it done, follow up, or come back later.
+- **The pass:** what waits on you. Each agent writes a short report with screenshots and proof; you call it done or follow up.
 - **Chef:** a chat with the chef de cuisine, an agent that turns your asks into tickets and keeps the timers.
 - **Timers:** queue a ticket or remind you at set times.
 

@@ -69,7 +69,6 @@ export async function serve() {
     'POST /api/crew/start': (b) => k.ensureCrew(b.id || 'chef'),
     'POST /api/schedules': (b) => sched.save(b),
     'POST /api/schedules/run': (b) => sched.run(b.id),
-    'POST /api/schedules/toggle': (b) => sched.toggle(b.id),
     'POST /api/schedules/delete': (b) => sched.remove(b.id),
     'POST /api/schedules/seen': (b) => sched.seen(b.id),
     'POST /api/settings': (b) => k.updateSettings(b),
@@ -79,15 +78,6 @@ export async function serve() {
     reply: (id, b) => k.reply(id, b.words),
     served: (id) => k.served(id),
     feedback: (id, b) => k.feedback(id, b.words),
-    // Later: done now, and a timer that queues a follow-up of it at a time to come.
-    later: async (id, b) => {
-      const t = k.store.task(id);
-      if (!t) throw Object.assign(new Error(`no ticket ${id}`), { status: 404 });
-      const s = sched.save({ title: `Follow up: ${t.title}`, what: 'ticket', grade: t.grade || 'simple', follows: id, by: 'patron',
-        text: `#${id}: pick it up again where it was left.${b.text?.trim() ? `\n\n${b.text.trim()}` : ''}`, when: { kind: 'once', at: b.at } });
-      await k.served(id);
-      return s;
-    },
     restart: (id) => k.restart(id),
   };
 

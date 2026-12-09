@@ -279,25 +279,12 @@ describe('done', () => {
 });
 
 describe('later', () => {
-  test('done now, and a timer that queues a follow-up', async () => {
-    const t = await order('come back to this', { grade: 'classic' });
-    await cooking(t.id);
-    const at = new Date(Date.now() + 86400e3).toISOString();
-    const r = await k.post(`/api/tasks/${t.id}/later`, { at, text: 'check the numbers' });
-    assert.equal(r.status, 200);
-    assert.match(r.body.id, /^timer-[0-9a-f]{5}$/);
-    assert.equal(r.body.title, `Follow up: ${t.title}`);
-    assert.equal(r.body.grade, 'classic');
-    assert.equal(r.body.follows, t.id);
-    assert.match(r.body.text, new RegExp(`^#${t.id}: pick it up again where it was left\\.\\n\\ncheck the numbers$`));
-    assert.equal(r.body.nextRun, at);
-    assert.equal((await k.task(t.id)).station, 'served');
-  });
-  test('later at a time passed is refused, and the ticket stays', async () => {
-    const t = await order('not in the past');
-    const r = await k.post(`/api/tasks/${t.id}/later`, { at: '2020-01-01T00:00:00.000Z' });
-    assert.equal(r.status, 400);
+  test('is gone: no reminder, the ticket stays where it is', async () => {
+    const t = await order('no later');
+    const r = await k.post(`/api/tasks/${t.id}/later`, { at: new Date(Date.now() + 3600e3).toISOString() });
+    assert.equal(r.status, 404);
     assert.notEqual((await k.task(t.id)).station, 'served');
+    assert.equal((await k.state()).schedules.filter((x) => /Remind me|Follow up/.test(x.title)).length, 0);
   });
 });
 
@@ -404,15 +391,11 @@ describe('timers', () => {
     assert.equal(r.body.to, null);
     assert.equal((await k.post('/api/schedules', daily)).body.grade, undefined);
   });
-  test('pause and resume', async () => {
+  test('no pausing: the route is gone', async () => {
     const x = (await k.post('/api/schedules', daily)).body;
-    const off = (await k.post('/api/schedules/toggle', { id: x.id })).body;
-    assert.equal(off.enabled, false);
-    assert.equal(off.nextRun, null);
-    const on = (await k.post('/api/schedules/toggle', { id: x.id })).body;
-    assert.equal(on.enabled, true);
-    assert.ok(on.nextRun);
+    assert.equal((await k.post('/api/schedules/toggle', { id: x.id })).status, 404);
   });
+
   test('run now: a ticket timer queues its ticket', async () => {
     const x = (await k.post('/api/schedules', { title: 'Nightly', what: 'ticket', text: 'Run the nightly check', grade: 'exquisite', when: { kind: 'daily', time: '23:00' } })).body;
     const r = (await k.post('/api/schedules/run', { id: x.id })).body;
@@ -425,15 +408,25 @@ describe('timers', () => {
     assert.equal(t.grade, 'exquisite');
     assert.equal(t.by, `schedule ${x.id}`);
   });
+  test('a timer cooks its ticket with the ingredients picked for it; none picked: none', async () => {
+    const at = new Date(Date.now() + 3600e3).toISOString();
+    const x = (await k.post('/api/schedules', { title: 'With', what: 'ticket', text: 'with ingredients', ingredients: ['worktree'], when: { kind: 'once', at } })).body;
+    assert.deepEqual(x.ingredients, ['worktree']);
+    const t = await k.task((await k.post('/api/schedules/run', { id: x.id })).body.lastResult.split(' ')[1]);
+    assert.deepEqual(t.ingredients, ['worktree']);
+    const y = (await k.post('/api/schedules', { title: 'None', what: 'ticket', text: 'no ingredients', ingredients: [], when: { kind: 'once', at } })).body;
+    const u = await k.task((await k.post('/api/schedules/run', { id: y.id })).body.lastResult.split(' ')[1]);
+    assert.deepEqual(u.ingredients, []);
+  });
   test('a follow-up timer cooks with the ingredients of the order it follows', async () => {
     const parent = await order('the parent', { ingredients: ['worktree', 'pr'] });
     const at = new Date(Date.now() + 3600e3).toISOString();
-    const x = (await k.post(`/api/tasks/${parent.id}/later`, { at })).body;
+    const x = (await k.post('/api/schedules', { title: 'Again', what: 'ticket', follows: parent.id, text: `#${parent.id}: again`, when: { kind: 'once', at } })).body;
     const r = (await k.post('/api/schedules/run', { id: x.id })).body;
     const t = await k.task(r.lastResult.split(' ')[1]);
     assert.deepEqual(t.ingredients, ['worktree', 'pr']);
     assert.deepEqual(t.from, [parent.id]);
-    assert.equal(r.enabled, false, 'a once timer is spent');
+    assert.equal((await k.state()).schedules.find((y) => y.id === x.id), undefined, 'a once timer is gone once it has run');
   });
   test('run now: a word to the chef; a once one is gone after', async () => {
     const at = new Date(Date.now() + 3600e3).toISOString();
