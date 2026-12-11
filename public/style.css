@@ -554,8 +554,6 @@ a.tid { text-decoration: none; } a.tid:hover { text-decoration: underline; }
 #keys .key-row { display: flex; gap: 10px; align-items: baseline; padding: 3px 0; font-size: 13px; }
 kbd { font: 11px/1 var(--mono, monospace); min-width: 18px; text-align: center; padding: 3px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; background: #fff; color: var(--ink); white-space: nowrap; }
 .nav-item kbd.k { margin-left: auto; }
-.term-keys { margin: 0 8px 0 10px; font-size: 11px; color: var(--muted); opacity: 0; transition: opacity .15s; }
-.term.on .term-keys { opacity: 1; }
 #keys:focus, #keys:focus-visible { outline: none; }
 /* key labels where you look: quiet, on the thing they press */
 kbd.k { font-size: 10px; padding: 2px 4px; min-width: 0; margin-left: 7px; border-bottom-width: 1px; color: var(--muted); background: transparent; opacity: .75; vertical-align: 1px; }
