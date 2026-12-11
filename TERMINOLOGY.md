@@ -20,7 +20,7 @@ One concept, one word. Use these words in code comments, the board, the CLI, the
 | **Grade** | How fine it is cooked, so which model: **simple**, **classic**, **exquisite** | tier, size, model (the model is what a grade picks) |
 | **Ingredient** | One step a cook is told, a Markdown file in `~/.lepetitfour/kitchen/ingredients/` (Worktree, Draft PR, Research…). A ticket has none or several | recipe (removed), template, step |
 | **Brief** | The file a cook or the chef reads first: what to do and how to report. Written by `src/briefs.js` | prompt, instructions |
-| **Placeholder** | A `{word}` in an ingredient that the brief fills in: `{branch}` `{base}` `{from}` `{ticket}` `{worktree}` `{tasting}` `{vault}` | variable |
+| **Placeholder** | A `{word}` in an ingredient that the brief fills in: `{branch}` `{base}` `{from}` `{ticket}` `{worktree}` `{tasting}` | variable |
 | **Callback** | The cook's two lines before it cooks: "I will … Done when …" (`lpf callback`) | plan, ack |
 | **Report** | What the cook says when it is done: `lpf done`, and its card (`card.md` in the tasting folder) | summary, result |
 | **Follow up** | A new ticket that builds on a done one (same branch, if it had one) | send back (removed), add to the order (removed), redo |
