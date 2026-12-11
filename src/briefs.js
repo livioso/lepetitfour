@@ -6,7 +6,7 @@
 import path from 'node:path';
 import { LPF } from './paths.js';
 import { HOME } from './store.js';
-import { stepsFor, KITCHEN, tastingDir, worktreeDir, scratchDir, researchDir } from './ingredients.js';
+import { stepsFor, KITCHEN, tastingDir, worktreeDir, scratchDir } from './ingredients.js';
 
 const notesOf = (t) => t.notes.map((n) => `- ${n.by} (${n.kind}): ${n.text.replace(/\n/g, '\n  ')}`).join('\n');
 
@@ -45,7 +45,6 @@ export const placeholders = (t, cfg, base = null) => {
     ticket: t.id,
     worktree: cfg.folder ? `${tree}/<repository>` : tree,
     tasting: tastingDir(t.id),
-    vault: researchDir(cfg), // where research notes go: the vault's Research/, or ~/.lepetitfour/research
   };
 };
 
@@ -158,7 +157,7 @@ When you need ${cfg.patron} to decide, ask with the answers: \`${LPF} say "quest
 
 ## The ingredients
 
-How a ticket is cooked is its **ingredients**, each one step the cook is told (a worktree, a draft PR, research, …), ticked per ticket, maybe none. They are Markdown files in \`${KITCHEN}/ingredients\`, a git repository: \`<id>.md\`, with frontmatter \`name\`, \`about\` (a few words), \`order\` (where it goes among the steps) and, if it changes what ${cfg.patron} does when the ticket is ready, \`tasting\` ("Review the PR"). The body is what the cook is told, with \`{branch}\`, \`{base}\`, \`{from}\` (where its branch starts), \`{ticket}\`, \`{worktree}\`, \`{tasting}\` (its report's folder) and \`{vault}\` (where research notes go) filled in; other words in braces are left as they are. With a \`worktree…\` ingredient the cook works on branch \`kitchen/<ticket>\` in a worktree of its own; without one, it changes no code. Pick them for a ticket with \`--with id,id\`.
+How a ticket is cooked is its **ingredients**, each one step the cook is told (a worktree, a draft PR, research, …), ticked per ticket, maybe none. They are Markdown files in \`${KITCHEN}/ingredients\`, a git repository: \`<id>.md\`, with frontmatter \`name\`, \`about\` (a few words), \`order\` (where it goes among the steps) and, if it changes what ${cfg.patron} does when the ticket is ready, \`tasting\` ("Review the PR"). The body is what the cook is told, with \`{branch}\`, \`{base}\`, \`{from}\` (where its branch starts), \`{ticket}\`, \`{worktree}\` and \`{tasting}\` (its report's folder) filled in; other words in braces are left as they are. With a \`worktree…\` ingredient the cook works on branch \`kitchen/<ticket>\` in a worktree of its own; without one, it changes no code. Pick them for a ticket with \`--with id,id\`.
 
 When ${cfg.patron} asks to change an ingredient, or to add one, edit the files, commit them there (\`git -C ${KITCHEN} add -A && git -C ${KITCHEN} commit -m "…"\`), and tell ${cfg.patron} in a line what changed. The board shows it at once; tickets started after that use it. To undo, \`git revert\`. This folder is the only one you may change.
 

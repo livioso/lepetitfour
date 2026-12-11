@@ -1,6 +1,6 @@
 // Briefs keep no {word}: every placeholder an ingredient may use is filled in,
-// whatever the kitchen (one repository or a folder of them, a vault or none).
-// It broke order-cb3d6: the Research note ingredient said "in `{vault}`".
+// whatever the kitchen (one repository or a folder of them).
+// An unfilled one broke order-cb3d6's brief.
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,38 +14,29 @@ before(async () => {
   I = await import('../src/ingredients.js');
   B = await import('../src/briefs.js');
   I.seedKitchen();
-  // An ingredient that uses every placeholder there is, and one like the patron's
-  // own Research note, the one that broke.
+  // An ingredient that uses every placeholder there is.
   const every = Object.keys(B.placeholders({ id: 'order-00000' }, { repo: '/r', base: 'main' })).map((k) => `{${k}}`).join(' ');
   fs.writeFileSync(path.join(I.KITCHEN, 'ingredients', 'every.md'), `---\nname: Every word\norder: 80\n---\nAll of them: ${every}\n`);
-  fs.writeFileSync(path.join(I.KITCHEN, 'ingredients', 'research-note.md'), '---\nname: Research note\norder: 70\n---\nWrite a new note in `{vault}` named `YYMMDD_HHMM_<slug>.md`.\n');
 });
 
 const left = (text) => [...new Set(text.match(/\{[a-z]\w*\}/g) || [])];
 
 const kitchens = [
   { patron: 'Livio', parallel: 2, repo: '/code/shop', base: 'main' },
-  { patron: 'Livio', parallel: 2, repo: '/code/shop', base: 'main', vault: '/vault' },
-  { patron: 'Livio', parallel: 2, repo: '/code', folder: true, vault: '/vault' },
+  { patron: 'Livio', parallel: 2, repo: '/code', folder: true },
 ];
 
 test('a ticket with every ingredient: its brief keeps no {word}', () => {
   const ingredients = I.cookbook().ingredients.map((i) => i.id);
-  assert.ok(ingredients.includes('every') && ingredients.includes('research-note'));
+  assert.ok(ingredients.includes('every'));
   for (const cfg of kitchens) {
     const t = { id: 'order-00000', title: 'T', body: 'B', notes: [], ingredients };
     for (const base of [null, 'kitchen/order-11111']) {
       const brief = B.stoveBrief(t, cfg, [], base);
-      assert.deepEqual(left(brief), [], `${cfg.folder ? 'folder' : 'repository'}${cfg.vault ? ' with a vault' : ''}`);
+      assert.deepEqual(left(brief), [], cfg.folder ? 'folder' : 'repository');
       assert.match(brief, /All of them: kitchen\/order-00000 /);
     }
   }
-});
-
-test('{vault} is where research notes go: the vault\'s Research folder, or ~/.lepetitfour/research', () => {
-  const t = { id: 'order-00000', title: 'T', notes: [], ingredients: ['research-note'] };
-  assert.match(B.stoveBrief(t, kitchens[1]), /note in `\/vault\/Research` named/);
-  assert.match(B.stoveBrief(t, kitchens[0]), new RegExp(`note in \`${path.join(home, 'research')}\` named`));
 });
 
 test('a {word} that is not a placeholder stays as it is', () => {
