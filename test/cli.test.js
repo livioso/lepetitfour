@@ -119,6 +119,40 @@ describe('the agents report', () => {
     assert.equal(t.report.text, 'Answered.');
     assert.equal(t.prs, undefined);
   });
+  test('lpf done --quiet: a timer\'s run with nothing new goes straight to Done', async () => {
+    const timer = idOf((await lpf('timer', 'daily 07:00', 'ticket', 'Standup')).out);
+    const id = (await lpf('timer', 'run', timer)).out.match(/order-[0-9a-f]{5}/)[0];
+    const cooking = await ticketAt(k, id, 'stove', (t) => t.agent);
+    const brief = fs.readFileSync(path.join(k.home, 'briefs', `${cooking.agent.name}.md`), 'utf8');
+    assert.match(brief, new RegExp(`lpf done ${id} --quiet`), 'its brief says how');
+    const r = await lpf('done', id, '--quiet', 'Nothing new since yesterday.');
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /done, quietly/);
+    const t = await k.task(id);
+    assert.equal(t.station, 'served', 'not to the pass');
+    assert.equal(t.report.quiet, true);
+    assert.match(t.notes.at(-1).text, /Nothing new since yesterday\.\n\(quietly/);
+    assert.equal(t.agent, null, 'its agent is gone');
+    await lpf('timer', 'delete', timer);
+  });
+  test('lpf done --quiet: refused for the patron\'s own ticket, and with a PR', async () => {
+    const id = idOf((await lpf('ticket', 'Mine')).out);
+    await ticketAt(k, id, 'stove', (t) => t.agent);
+    const mine = await lpf('done', id, '--quiet', 'Nothing.');
+    assert.equal(mine.code, 1);
+    assert.match(mine.err, /not a timer's ticket/);
+    const brief = fs.readFileSync(path.join(k.home, 'briefs', `${(await k.task(id)).agent.name}.md`), 'utf8');
+    assert.doesNotMatch(brief, /--quiet/, 'only a timer\'s cook is told');
+    const timer = idOf((await lpf('timer', 'daily 07:00', 'ticket', 'Nightly')).out);
+    const t2 = (await lpf('timer', 'run', timer)).out.match(/order-[0-9a-f]{5}/)[0];
+    await ticketAt(k, t2, 'stove', (t) => t.agent);
+    const withPr = await lpf('done', t2, '--quiet', 'https://github.com/acme/shop/pull/9', 'Fixed it.');
+    assert.equal(withPr.code, 1);
+    assert.match(withPr.err, /a PR is news/);
+    assert.equal((await k.task(t2)).station, 'stove');
+    assert.equal((await k.task(id)).station, 'stove');
+    await lpf('timer', 'delete', timer);
+  });
   test('how to use them, and the kitchen saying no', async () => {
     assert.match((await lpf('done')).err, /usage: lpf done/);
     assert.match((await lpf('callback', 'order-00000')).err, /usage: lpf callback/);

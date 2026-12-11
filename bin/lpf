@@ -40,6 +40,7 @@ For the patron:
 For the agents (their briefs say when):
   lpf callback <ticket> "I will … Done when …"   the stove's agent, first: what it will do, in two lines
   lpf done <ticket> <pr-url|no-pr>… "summary"    the stove's agent: done, a validated draft PR, to tasting
+  lpf done <ticket> --quiet "summary"            a timer's ticket with nothing new: straight to Done, the patron not asked
   lpf say "message"                              the chef: talk to the patron
 `;
 
@@ -75,13 +76,18 @@ function flag(name, dflt) {
   return v;
 }
 
+// --quiet: a timer's run that found nothing new goes straight to Done, so the
+// pass only holds what needs the patron.
 const report = async () => {
-  const [id, ...rest] = args;
+  const quiet = args.includes('--quiet');
+  const [id, ...rest] = args.filter((a) => a !== '--quiet');
   const prs = rest.filter((a) => /^https?:\/\//.test(a));
   const text = rest.filter((a) => !/^https?:\/\//.test(a) && a !== 'no-pr').join(' ');
-  if (!id || !rest.length) die('usage: lpf done <ticket> <pr-url|no-pr> [<pr-url> …] "what changed, how you validated it"');
-  await call('POST', '/api/report', { id, kind: 'done', prs, text });
-  console.log('Reported: done. The patron reviews it now. Stop here, and stay: they may talk to you in this terminal.');
+  if (!id || !rest.length) die('usage: lpf done <ticket> <pr-url|no-pr> [<pr-url> …] "what changed, how you validated it"\n   or: lpf done <ticket> --quiet "what you found" (a timer\'s ticket, nothing new)');
+  await call('POST', '/api/report', { id, kind: 'done', prs, text, quiet });
+  console.log(quiet
+    ? 'Reported: done, quietly. Nothing new, so it went straight to Done; the patron is not asked. You can stop now.'
+    : 'Reported: done. The patron reviews it now. Stop here, and stay: they may talk to you in this terminal.');
 };
 
 // Call and callback: the cook says back what it will do, before it cooks.
