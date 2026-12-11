@@ -6,7 +6,7 @@
 import path from 'node:path';
 import { LPF } from './paths.js';
 import { HOME } from './store.js';
-import { stepsFor, KITCHEN, tastingDir, worktreeDir, scratchDir } from './ingredients.js';
+import { stepsFor, KITCHEN, tastingDir, worktreeDir, scratchDir, researchDir } from './ingredients.js';
 
 const notesOf = (t) => t.notes.map((n) => `- ${n.by} (${n.kind}): ${n.text.replace(/\n/g, '\n  ')}`).join('\n');
 
@@ -37,7 +37,7 @@ const ticketBrief = (t, cfg, parents = [], base = null) => {
   const card = tastingDir(t.id);
   const tree = worktreeDir(cfg, t.id);
   const scratch = scratchDir(cfg, t.id);
-  const fill = (x) => x.replace(/\{(branch|base|from|ticket|worktree|tasting)\}/g, (_, k) => ({ branch: branchOf(t), base: baseOf(cfg), from: base || baseOf(cfg), ticket: t.id, worktree: cfg.folder ? `${tree}/<repository>` : tree, tasting: card })[k]);
+  const fill = (x) => x.replace(/\{(branch|base|from|ticket|worktree|tasting|vault)\}/g, (_, k) => ({ branch: branchOf(t), base: baseOf(cfg), from: base || baseOf(cfg), ticket: t.id, worktree: cfg.folder ? `${tree}/<repository>` : tree, tasting: card, vault: researchDir(cfg) })[k]);
   const coding = t.ingredients.some((i) => i.startsWith('worktree'));
   const steps = stepsFor(t, fill);
   const work = coding ? '' : `- Read and run what you need, but change, commit or push no code.\n`;

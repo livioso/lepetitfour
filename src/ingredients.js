@@ -5,7 +5,7 @@
 //   ingredients/<id>.md   one step: frontmatter name, about, order, and
 //                         optionally tasting (what the patron does when it is
 //                         ready, "Review the PR"); the body is what the cook
-//                         is told, with {branch} {base} {from} {ticket} {worktree} {tasting}
+//                         is told, with {branch} {base} {from} {ticket} {worktree} {tasting} {vault}
 //
 // A "worktree…" ingredient is also mechanical: with one, the cook works on a
 // branch of its own; without it, it works in the repository and changes no code.
@@ -18,6 +18,9 @@ import { HOME } from './store.js';
 export const KITCHEN = path.join(HOME, 'kitchen');
 // Each ticket's tasting folder: the card the cook writes for the patron, and its pictures.
 export const tastingDir = (id) => path.join(HOME, 'tasting', id);
+// The folder research notes are written to (by the cook) and read from (by the
+// kitchen): the vault's Research folder, else ~/.lepetitfour/research.
+export const researchDir = (cfg) => (cfg.vault ? path.join(cfg.vault, 'Research') : path.join(HOME, 'research'));
 // What the agents write for a project, never in its checkout: a ticket's
 // worktree, and each one's scratch folder (drafts, notes, a ticket's or a
 // message's text before it is sent).
