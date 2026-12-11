@@ -13,7 +13,7 @@ import { execFile } from 'node:child_process';
 import * as H from './herdr.js';
 import { HOME, loadConfig, saveConfig } from './store.js';
 import { stoveBrief, crewBriefs } from './briefs.js';
-import { choose, seedKitchen, tastingDir, worktreeDir, scratchDir } from './ingredients.js';
+import { choose, seedKitchen, tastingDir, worktreeDir, scratchDir, researchDir } from './ingredients.js';
 import { HARNESSES, harness, startArgs } from './harness.js';
 import os from 'node:os';
 import { randomBytes, createHash } from 'node:crypto';
@@ -705,8 +705,7 @@ export class Kitchen {
     const said = t.notes.filter((n) => n.kind === 'done').map((n) => n.text).join('\n');
     const name = said.match(/\d{6}_\d{4}_[\w-]+\.md/g)?.at(-1);
     if (!name) return null;
-    const dir = this.cfg.vault ? path.join(this.cfg.vault, 'Research') : path.join(HOME, 'research');
-    const p = path.join(dir, name);
+    const p = path.join(researchDir(this.cfg), name);
     if (!fs.existsSync(p)) return null;
     const text = fs.readFileSync(p, 'utf8').replace(/^---\n[\s\S]*?\n---\n/, '').slice(0, 200_000);
     const open = this.cfg.vault ? `[Open in Obsidian](obsidian://open?path=${encodeURIComponent(p)})` : `\`${p}\``;
