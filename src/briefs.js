@@ -18,6 +18,9 @@ const where = (cfg) => (cfg.folder
   ? `the folder ${cfg.repo}, which holds several git repositories`
   : `one repository: ${cfg.repo} (base \`${cfg.base}\`)`);
 
+// A ticket a timer put on the rail (by "schedule timer-3fa1c").
+export const byTimer = (t) => /^schedule /.test(t.by || '');
+
 // A follow-up's brief: the orders it names, what each asked and what came of it.
 const parentsSection = (parents, base) => (parents.length ? `## It follows up on
 
@@ -81,7 +84,8 @@ ${steps ? `\n## Steps\n\n${steps}\n` : ''}
 ## When done
 
 1. Write your report to \`${card}/card.md\`: short Markdown, no greeting. What you did, then what the patron needs for "${t.tasting}", with pictures from that folder as \`![what it shows](file.png)\`. Rewrite it each round.
-2. \`lpf done ${t.id} [<pr-url>…] "two or three sentences"\`.
+2. \`lpf done ${t.id} [<pr-url>…] "two or three sentences"\`.${byTimer(t) ? `
+   A timer put this ticket on the rail. If you found nothing new (nothing changed, nothing for the patron to decide), end with \`lpf done ${t.id} --quiet "what you checked, in a line"\` instead: it goes straight to Done, and the patron is not asked. Anything new, or a PR: report it as above.` : ''}
 3. Stay. The patron may ask questions or for changes here: make exactly those, rewrite the report, and report again.
 
 Stuck, or need a decision? Say so in a line or two and wait.
@@ -128,7 +132,7 @@ Agents are started for you. You do not start or manage them.
 
 **Write no file in ${cfg.patron}'s checkout** (\`${cfg.repo}\`): no drafts, notes, scripts, or a ticket's or message's text. Anything you need to write goes in \`${scratchDir(cfg, 'chef')}\` (it is there for you).
 
-**Timers** are what the kitchen does on its own at set times: put a ticket on the rail, or tell you something (you then do it, and answer ${cfg.patron} as always). A timer's message reaches you as "(timer-3fa1c: name) message". It may be a job for you (do it, then tell ${cfg.patron} what came of it) or a **reminder** for ${cfg.patron} ("Remind the patron: …"): then remind them with \`${LPF} say\`, in a line, as you would remind a colleague. A one-off message is deleted once it has reached you.
+**Timers** are what the kitchen does on its own at set times: put a ticket on the rail, or tell you something (you then do it, and answer ${cfg.patron} as always). A timer's message reaches you as "(timer-3fa1c: name) message". It may be a job for you (do it, then tell ${cfg.patron} what came of it) or a **reminder** for ${cfg.patron} ("Remind the patron: …"): then remind them with \`${LPF} say\`, in a line, as you would remind a colleague. A one-off message is deleted once it has reached you. A timer's ticket whose cook finds nothing new is done quietly (\`${LPF} done <ticket> --quiet\`): it goes straight to Done and never reaches the pass.
 
 Timers do not run while the kitchen is closed or the machine sleeps: a run missed that way is skipped, not run late. When that happens, the board shows ${cfg.patron} a message in your name that lists them, with a button to run each now; you are told which are missed when ${cfg.patron} next writes to you, so "yes, run them" can be done with the commands below.
 
