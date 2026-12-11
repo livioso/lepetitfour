@@ -5,7 +5,8 @@
 //   ingredients/<id>.md   one step: frontmatter name, about, order, and
 //                         optionally tasting (what the patron does when it is
 //                         ready, "Review the PR"); the body is what the cook
-//                         is told, with {branch} {base} {from} {ticket} {worktree} {tasting}
+//                         is told, with {branch} {base} {from} {ticket} {worktree} {tasting} {vault}
+//                         (see placeholders in briefs.js)
 //
 // A "worktree…" ingredient is also mechanical: with one, the cook works on a
 // branch of its own; without it, it works in the repository and changes no code.
@@ -24,6 +25,8 @@ export const tastingDir = (id) => path.join(HOME, 'tasting', id);
 export const projectDir = (cfg) => path.join(HOME, 'projects', path.basename(cfg.repo));
 export const worktreeDir = (cfg, id) => path.join(projectDir(cfg), 'worktrees', id);
 export const scratchDir = (cfg, who) => path.join(projectDir(cfg), 'scratch', who);
+// Where research notes go: the Research folder of the patron's vault, if there is one.
+export const researchDir = (cfg) => (cfg.vault ? path.join(cfg.vault, 'Research') : path.join(HOME, 'research'));
 
 const SEED = {
   'ingredients/worktree.md': `---
