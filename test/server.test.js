@@ -585,3 +585,49 @@ describe('the board', () => {
     }
   });
 });
+
+describe('changes from the PRs, in a folder of repositories', () => {
+  const SHOP = 'https://github.com/acme/shop/pull/7', API = 'https://github.com/acme/api/pull/3';
+  const diff = (file, plus, minus) => `diff --git a/${file} b/${file}\nindex 1111111..2222222 100644\n--- a/${file}\n+++ b/${file}\n@@ -1,2 +1,2 @@\n${minus.map((l) => `-${l}`).join('\n')}\n${plus.map((l) => `+${l}`).join('\n')}\n`;
+  let f;
+  before(async () => {
+    f = await startKitchen({ config: { folder: true }, gh: {
+      diffs: { [SHOP]: diff('src/cart.js', ['a', 'b'], ['c']), [API]: `${diff('README.md', ['new'], [])}diff --git a/logo.png b/logo.png\nnew file mode 100644\nBinary files /dev/null and b/logo.png differ\n` },
+      commits: { [SHOP]: ['abc1234 Fix the cart'], [API]: ['def5678 Say so'] },
+    } });
+  });
+  after(async () => { await f?.stop(); });
+  const done = async (prs) => {
+    const t = (await f.post('/api/tickets', { body: `ship ${prs.length}`, ingredients: ['worktree', 'pr'] })).body;
+    await ticketAt(f, t.id, 'stove', (x) => x.agent?.status && x.agent.status !== 'starting');
+    await f.post('/api/report', { id: t.id, kind: 'done', prs, text: 'ok' });
+    return (await f.api('GET', `/api/tasks/${t.id}`)).body;
+  };
+
+  test('one PR: its files, counted, its diff and commits, said to be from the PR', async () => {
+    const d = await done([SHOP]);
+    assert.equal(d.task.worktree, null, 'the kitchen knows no worktree here');
+    assert.deepEqual(d.files.map(({ file, add, del, status }) => [file, add, del, status]), [['src/cart.js', 2, 1, 'modified']]);
+    assert.match(d.diff, /^diff --git a\/src\/cart\.js b\/src\/cart\.js/);
+    assert.equal(d.commits, 'abc1234 Fix the cart');
+    assert.deepEqual(d.fromPr, [SHOP]);
+    assert.match(d.diffstat, /1 file changed/);
+    await f.post(`/api/tasks/${d.task.id}/served`);
+  });
+
+  test('two PRs: one list, each file under its repository', async () => {
+    const d = await done([SHOP, API]);
+    assert.deepEqual(d.files.map(({ file, status, binary }) => [file, status, binary]),
+      [['shop/src/cart.js', 'modified', false], ['api/README.md', 'modified', false], ['api/logo.png', 'added', true]]);
+    assert.match(d.diff, /^--- a\/shop\/src\/cart\.js$/m);
+    assert.match(d.diff, /^\+\+\+ b\/api\/README\.md$/m);
+    assert.equal(d.commits, 'abc1234 Fix the cart (shop)\ndef5678 Say so (api)');
+    await f.post(`/api/tasks/${d.task.id}/served`);
+  });
+
+  test('a PR gh cannot read: no changes, and no error', async () => {
+    const d = await done(['https://github.com/acme/gone/pull/1']);
+    assert.equal(d.files, undefined);
+    assert.equal(d.diff, undefined);
+  });
+});

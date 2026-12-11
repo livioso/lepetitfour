@@ -365,6 +365,7 @@ function changesHtml(t, d) {
   return `<div class="changes">
     <div class="changes-head"><b>${files.length} file${files.length === 1 ? '' : 's'}</b> <b class="plus">+${add}</b> <b class="minus">−${del}</b>
       ${d.uncommitted && t.station === 'stove' ? '<span class="pill now" title="The worktree as it is now, with what the agent has not committed yet">live</span>' : ''}
+      ${d.fromPr ? `<span class="pill soft" title="Read from GitHub: ${esc(d.fromPr.join(', '))}">from the PR${d.fromPr.length > 1 ? 's' : ''}</span>` : ''}
       ${id ? `<span class="muted small">${seen} of ${files.length} viewed</span>` : ''}
       ${id && n && agentHears(t) ? `<a href="#" class="small" data-jump-send="${t.id}">${many} drafted: send ↓</a>` : ''}
       <span class="grow"></span>

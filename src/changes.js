@@ -81,3 +81,63 @@ export async function changes({ worktree, repo, branch, base }) {
   const cut = diff.length > MAX_DIFF;
   return { files, diff: cut ? diff.slice(0, diff.lastIndexOf('\ndiff --git', MAX_DIFF) + 1 || MAX_DIFF) : diff, commits: logR.out.trim(), uncommitted: uncommitted.length > 0, cut };
 }
+
+// --- from the PRs ----------------------------------------------------------------------
+// In a folder of repositories the agent makes its worktree where it likes, and
+// the kitchen does not know it: what it changed is read from its PRs on GitHub
+// instead (gh). Several PRs: one list, each file under its repository's name.
+
+const gh = (args) => new Promise((resolve) =>
+  execFile('gh', args, { maxBuffer: 64 << 20, timeout: 30_000 }, (err, out) => resolve({ ok: !err, out: out || '' })));
+
+// Lines added and taken away, per file, counted from the diff itself.
+function counted(diff) {
+  const files = [];
+  let f = null;
+  for (const l of diff.split('\n')) {
+    const m = /^diff --git a\/(.+?) b\/(.+)$/.exec(l);
+    if (m) { files.push(f = { file: m[2], add: 0, del: 0, binary: false }); continue; }
+    if (!f) continue;
+    if (/^Binary files .* differ$/.test(l)) f.binary = true;
+    else if (l.startsWith('+') && !l.startsWith('+++ ')) f.add++;
+    else if (l.startsWith('-') && !l.startsWith('--- ')) f.del++;
+  }
+  return files;
+}
+
+const repoName = (url) => /github\.com\/[^/]+\/([^/]+)\/pull\//.exec(url)?.[1] || 'pr';
+// Its paths under the repository's name: a/src/x.js → a/shop/src/x.js.
+const underRepo = (diff, name) => diff
+  .replace(/^diff --git a\/(.+?) b\/(.+)$/gm, `diff --git a/${name}/$1 b/${name}/$2`)
+  .replace(/^(---|\+\+\+) ([ab])\//gm, `$1 $2/${name}/`)
+  .replace(/^(rename (?:from|to)) /gm, `$1 ${name}/`);
+
+// gh is asked again at most every half minute: the board asks for an open ticket often.
+const cache = new Map();
+const FRESH_MS = 30_000;
+async function onePr(url) {
+  const hit = cache.get(url);
+  if (hit && Date.now() - hit.at < FRESH_MS) return hit.value;
+  const [d, c] = await Promise.all([
+    gh(['pr', 'diff', url]),
+    gh(['pr', 'view', url, '--json', 'commits', '--jq', '.commits[] | (.oid[0:7] + " " + .messageHeadline)']),
+  ]);
+  const value = d.ok ? { diff: d.out, commits: c.ok ? c.out.trim() : '' } : null;
+  cache.set(url, { at: Date.now(), value });
+  return value;
+}
+
+// The same shape as changes(), or null when no PR could be read (gh missing, signed out, gone).
+export async function prChanges(prs) {
+  const read = (await Promise.all(prs.map(async (url) => ({ url, r: await onePr(url) })))).filter((x) => x.r);
+  if (!read.length) return null;
+  const many = prs.length > 1;
+  let diff = read.map(({ url, r }) => (many ? underRepo(r.diff, repoName(url)) : r.diff)).join('');
+  const files = counted(diff);
+  const kind = kinds(diff);
+  for (const f of files) f.status = kind.get(f.file) || 'modified';
+  const commits = read.map(({ url, r }) => (many ? r.commits.split('\n').filter(Boolean).map((l) => `${l} (${repoName(url)})`).join('\n') : r.commits)).filter(Boolean).join('\n');
+  const cut = diff.length > MAX_DIFF;
+  if (cut) diff = diff.slice(0, diff.lastIndexOf('\ndiff --git', MAX_DIFF) + 1 || MAX_DIFF);
+  return { files, diff, commits, uncommitted: false, cut, fromPr: read.map((x) => x.url) };
+}

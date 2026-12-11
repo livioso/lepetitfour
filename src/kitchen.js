@@ -18,7 +18,7 @@ import { HARNESSES, harness, startArgs } from './harness.js';
 import os from 'node:os';
 import { randomBytes, createHash } from 'node:crypto';
 import { LPF, URL_BASE } from './paths.js';
-import { changes } from './changes.js';
+import { changes, prChanges } from './changes.js';
 
 // What every agent's pane gets: where the kitchen is, and lpf on its PATH, so
 // an agent can call it by name.
@@ -724,7 +724,11 @@ export class Kitchen {
     const out = { task: t };
     // The changes: from the worktree as it is now (uncommitted too), or, once
     // it is gone, from its branch in the repository.
-    const c = !this.cfg.folder && t.worktree ? await changes({ worktree: t.worktree.path, repo: this.cfg.repo, branch: t.worktree.branch, base: this.cfg.base }) : null;
+    // No worktree to read (in a folder of repositories the kitchen does not know it;
+    // or it is cleaned away): its PRs say what changed.
+    const prs = t.prs || (t.pr ? [t.pr] : []);
+    const c = (!this.cfg.folder && t.worktree ? await changes({ worktree: t.worktree.path, repo: this.cfg.repo, branch: t.worktree.branch, base: this.cfg.base }) : null)
+      || (prs.length ? await prChanges(prs) : null);
     if (c) {
       Object.assign(out, c);
       // The short form older boards read: a line per file, and a total.
