@@ -911,7 +911,7 @@ function mountTerms() {
 function openTerm(who) {
   const el = document.createElement('div');
   el.className = 'term';
-  el.innerHTML = '<div class="term-bar"><span class="dot"></span><span class="term-title">Terminal</span><span class="term-hint"></span><span class="term-keys" title="Every key and click goes to the agent, Esc too. Shift-drag selects text.">Ctrl ] to come out</span><button class="term-big" title="Full screen">⤢</button></div><div class="term-screen"></div>';
+  el.innerHTML = '<div class="term-bar"><span class="dot"></span><span class="term-title">Terminal</span><span class="term-hint"></span><button class="term-big" title="Full screen">⤢</button></div><div class="term-screen"></div>';
   const t = { who, el, box: el.querySelector('.term-screen'), hint: el.querySelector('.term-hint'), term: null, fit: null, sid: null, focused: false, queue: Promise.resolve() };
   el.addEventListener('focusin', () => { t.focused = true; el.classList.add('on'); });
   el.addEventListener('focusout', () => { t.focused = false; el.classList.remove('on'); });
