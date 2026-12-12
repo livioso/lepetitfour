@@ -6,7 +6,6 @@
 
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
-import qrcode from './vendor/qrcode.js';
 import { TERM_THEME, tame, cellAt, mouseMods, sgrMouse, wheelSteps, wheelCodes } from './term-colors.js';
 import { speedUp } from './term-speed.js';
 import { loadEngine } from './term-engine.js';
@@ -49,7 +48,6 @@ const MOD = MAC ? '⌘' : 'Ctrl ';
 const onePane = matchMedia('(max-width: 900px)');
 let lastCount = null;      // what waited on the patron (asks + unread) at the last draw
 let lastBadge = null;      // the count on the app's icon, when it is installed
-let phoneCode = null;      // the one-time code on show in Settings: { code, url, until }
 let pending = [];          // files attached to the next message
 let dragging = null;       // the ticket being dragged on the rail
 const details = new Map(); // ticket id -> its last fetched detail (diff, screen)
@@ -638,7 +636,6 @@ function renderSettings() {
         <label>Wait before an agent's first message
           <span class="inline-num"><input type="number" name="startDelay" min="0" max="120" value="${S.startDelay ?? 10}"> seconds after it is ready, for an agent slow to take input</span></label>
       </fieldset>
-      ${phoneSettings(S.phone)}
       <fieldset><legend>Ingredients</legend>
         <span class="muted small">What the cook is told, step by step: files in <code>${esc(K.cookbook.folder)}</code> (git). Ask the chef to change them.</span>
         ${K.cookbook.ingredients.map((i) => `<details class="ingredient"><summary><b>${esc(i.name)}</b> <span class="muted small">${esc(i.about)}</span></summary><div class="md">${md(i.body || '')}</div></details>`).join('')}
@@ -655,24 +652,6 @@ function renderSettings() {
       </fieldset>
       <div class="actions"><button class="btn primary" type="submit">Save</button></div>
     </form>`;
-}
-
-// The board on the patron's phone, over Tailscale: on or off, the QR code that
-// pairs a device, and the paired ones. Changed on this machine only.
-function phoneSettings(P) {
-  const here = ['127.0.0.1', 'localhost'].includes(location.hostname);
-  if (!P.pairing) phoneCode = null;
-  const qr = () => { const q = qrcode(0, 'M'); q.addData(phoneCode.url); q.make(); return q.createSvgTag({ cellSize: 5, margin: 20, scalable: true, alt: 'QR code that pairs your phone' }); };
-  return `<fieldset id="phone"><legend>Phone</legend>
-    <span class="muted small">Open this board on your phone, over Tailscale. Only devices of your own Tailscale account that you paired with a one-time code get in; nothing is opened on your Wi-Fi.</span>
-    ${P.problem ? `<span><span class="pill blocked">not reachable</span> ${esc(P.problem)}</span>` : ''}
-    ${P.url ? `<span>On at <code>${esc(P.url)}</code></span>` : ''}
-    ${phoneCode ? `<div class="phone-code"><div class="qr">${qr()}</div><div><p>Scan it with your phone's camera, or open the address above and type</p><p class="code">${esc(phoneCode.code)}</p><p class="muted small">Works once, until ${new Date(phoneCode.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.</p></div></div>` : ''}
-    ${P.devices.map((d) => `<div class="phone-device"><span><b>${esc(d.name)}</b> <span class="muted small">paired ${when(d.pairedAt)}, until ${when(d.until)}</span></span>${here ? `<button class="btn small ghost" type="button" data-act="phone-forget" data-id="${esc(d.id)}">Sign out</button>` : ''}</div>`).join('')}
-    ${here ? `<span class="phone-actions">${P.url ? `<button class="btn small" type="button" data-act="phone-code">${phoneCode ? 'New code' : 'Pair a phone…'}</button>` : ''}
-      <button class="btn small ${P.on ? 'ghost' : ''}" type="button" data-act="phone-${P.on ? 'off' : 'on'}">Turn ${P.on ? 'off' : 'on'}</button></span>`
-    : '<span class="muted small">Change this on the computer the kitchen runs on.</span>'}
-  </fieldset>`;
 }
 
 document.addEventListener('submit', async (e) => {
@@ -1174,9 +1153,6 @@ document.addEventListener('click', async (e) => {
       f['agent-args'].value = d.args; f['agent-usage'].value = d.usageLimit;
       return toast('Defaults put back: Save to keep them.');
     }
-    if (A === 'phone-on' || A === 'phone-off') return await post('/api/phone', { on: A === 'phone-on' });
-    if (A === 'phone-code') { phoneCode = await post('/api/phone/code'); K.settings.phone.pairing = true; return renderSettings(); }
-    if (A === 'phone-forget') { await post('/api/phone/forget', { id }); return toast('Signed out.'); }
     if (A === 'new-schedule') return openTimer();
     if (A === 'run-schedule') { const s = await post('/api/schedules/run', { id }); return toast(`${s.title}: ${s.lastResult}`); }
     if (A === 'run-timers') { const ids = act.dataset.ids.split(','); for (const x of ids) await post('/api/schedules/run', { id: x }); return toast(ids.length > 1 ? `Ran ${ids.length} timers` : 'Ran it'); }
@@ -1794,11 +1770,7 @@ function connect() {
     // With nothing chosen yet, open where the patron is needed.
     render();
   };
-  es.onerror = () => {
-    $('#live').className = 'live off';
-    // A phone signed out, or whose 30 days are over: back to the page that pairs it.
-    if (es.readyState === EventSource.CLOSED) fetch('/api/state').then((r) => { if (r.status === 401) location.reload(); }).catch(() => {});
-  };
+  es.onerror = () => { $('#live').className = 'live off'; };
 }
 connect();
 // Ages ("cooking · 4m") move on even when nothing happens.
