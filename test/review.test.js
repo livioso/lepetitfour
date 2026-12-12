@@ -38,9 +38,11 @@ describe('reviewing the code', { skip, concurrency: false }, () => {
   test('while it cooks: every file, uncommitted ones too, with counts and both line numbers', async () => {
     const files = await p.eval('[...document.querySelectorAll("[data-dfile]")].map((x) => x.dataset.dfile)');
     assert.deepEqual(files.sort(), ['src/date.js', 'test/date.test.js']);
-    assert.match(await p.text('.changes-head'), /2 files/);
-    assert.ok(await p.eval('!!document.querySelector(".pill.now") && getComputedStyle(document.querySelector(".pill.now")).display !== "none"'), 'live, and it shows');
-    assert.equal(await p.eval('document.querySelectorAll(".dhead .pill.soft").length'), 2, 'both not committed');
+    assert.equal(await p.text('[data-dfile="test/date.test.js"] .st'), 'new');
+    assert.equal(await p.text('[data-dfile="src/date.js"] .st'), null, 'a changed file needs no word');
+    assert.equal(await p.text('[data-dfile="test/date.test.js"] .counts'), '+1');
+    // The files and their diff, and nothing about commits, the branch or the worktree.
+    assert.doesNotMatch(await p.text('.changes'), /commit|branch|worktree|Fix the month/i);
     // The line added: no old number, new number 2.
     const nos = await p.eval('[...document.querySelector(\'[data-dfile="src/date.js"] .ln.add[data-line="1"]\').querySelectorAll(".no")].map((x) => x.textContent)');
     assert.deepEqual(nos, ['', '1']);
@@ -60,7 +62,7 @@ describe('reviewing the code', { skip, concurrency: false }, () => {
     await p.type('.comment-pop textarea', 'Pad the month to two digits.');
     await p.click('.comment-pop [data-pop=add]');
     await p.until('!!document.querySelector(".diff .rc")', 'the comment on its line');
-    assert.match(await p.text('.changes-head'), /1 comment drafted/);
+    assert.equal(await p.text('[data-act=send-review]'), 'Send 1 comment to the agent');
     await p.type('.review-send textarea', 'Otherwise good.');
     await p.click('[data-act=send-review]');
     const t = await k.task(id);
@@ -71,15 +73,13 @@ describe('reviewing the code', { skip, concurrency: false }, () => {
     assert.equal(await p.eval(`localStorage.getItem('lpf-review-${id}')`), null);
   });
 
-  test('a file marked viewed folds away; Unfold all opens it again', async () => {
+  test('a file marked viewed folds away; folding all, then again, opens it', async () => {
     await p.eval('(() => { const c = document.querySelector(\'[data-viewed="test/date.test.js"]\'); c.checked = true; c.dispatchEvent(new Event("change", { bubbles: true })); })()');
     await p.until('document.querySelector(\'[data-dfile="test/date.test.js"]\').classList.contains("shut")', 'it to fold');
-    assert.match(await p.text('.changes-head'), /1 of 2 viewed/);
-    await p.click('[data-act=unfold-all]');
-    await p.until('!document.querySelector(".dfile.shut")', 'all open');
     await p.click('[data-act=fold-all]');
-    assert.equal(await p.eval('document.querySelectorAll(".dfile.shut").length'), 2);
-    await p.click('[data-act=unfold-all]');
+    assert.equal(await p.eval('document.querySelectorAll(".dfile.shut").length'), 2, 'one was open: all fold');
+    await p.click('[data-act=fold-all]');
+    assert.equal(await p.eval('document.querySelectorAll(".dfile.shut").length'), 0, 'all were folded: all open');
   });
 
   test('a viewed file that changes again is unviewed', async () => {
@@ -91,7 +91,7 @@ describe('reviewing the code', { skip, concurrency: false }, () => {
     g(tree, 'add', '-A');
     g(tree, 'commit', '-q', '-m', 'the rest');
     await k.post(`/api/tasks/${id}/served`);
-    await p.until('!document.querySelector(".pill.now") && !!document.querySelector("[data-dfile]") && !document.querySelector(".diff .cmt")', 'read-only changes', 15000);
+    await p.until('!!document.querySelector("[data-dfile]") && !document.querySelector(".diff .cmt")', 'read-only changes', 15000);
     assert.deepEqual(p.errors, []);
   });
 });
