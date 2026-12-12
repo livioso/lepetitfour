@@ -371,7 +371,7 @@ function dishHtml(t, d) {
   if (!card) return '<div class="empty">No report.</div>';
   const review = t.station === 'tasting' || reworking(t);
   const onCard = review ? comments(t.id).map((c, i) => [c, i]).filter(([c]) => !c.file) : [];
-  return `<section class="dish${review ? ' reviewing' : ''}" data-id="${t.id}">${reworking(t) ? `<p class="rework-note"><i class="dot working"></i> The agent is working on your feedback. This is its report${t.report?.at ? ` from ${hhmm(t.report.at)}` : ''}, until it reports again.</p>` : ''}${updatedHtml(t)}<div class="card md">${cardMd(card)}</div>
+  return `<section class="dish${review ? ' reviewing' : ''}" data-id="${t.id}">${updatedHtml(t)}<div class="card md">${cardMd(card)}</div>
     ${onCard.length ? `<div class="card-comments">${onCard.map(([c, i]) => `<div class="quote">${c.picture ? `picture <b>${esc(c.picture)}</b>` : `“${esc(c.quote.slice(0, 160))}${c.quote.length > 160 ? '…' : ''}”`}</div>${commentHtml(c, i)}`).join('')}</div>` : ''}
     ${review ? sendHtml(t, 'Message the agent, or select text to comment on it') : ''}
 </section>`;

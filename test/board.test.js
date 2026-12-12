@@ -295,7 +295,7 @@ describe('the board', { skip, concurrency: false }, () => {
     await p.until(`!!document.querySelector('#pass-list .k-rework[data-open="${a.id}"]')`, 'being reworked, on the pass', 15000);
     assert.equal(await p.eval(`!!document.querySelector('#pass-list .k-review[data-open="${a.id}"]')`), false, 'listed once');
     assert.notEqual(await p.text('#pass-count'), waiting, 'not counted as waiting');
-    assert.match(await p.text('#detail .dish'), /working on your feedback[\s\S]*The first report\./);
+    assert.match(await p.text('#detail .dish'), /The first report\./);
     assert.ok(await shown(p, '#detail .dish.reviewing'), 'still open to comments');
     // Nothing waits: the pass does not open it by itself.
     await p.goto(`${k.url}/#/kitchen`);
@@ -314,15 +314,14 @@ describe('the board', { skip, concurrency: false }, () => {
     // And above the report, when it was updated and what changed.
     await p.click(`#pass-list [data-open="${a.id}"]`);
     await p.until(`/^Updated .*The second report\\.$/.test(document.querySelector('#detail .dish > .updated p')?.textContent)`, 'what changed, above the report');
-    // Sent back once more: the one line says it is being worked on, until it reports.
+    // Sent back once more: its status says it is being worked on, until it reports.
     k.setHerdr((s) => { s.agents[t.agent.name] = 'idle'; });
     await until(async () => (await k.task(a.id)).agent.restedInReview, { timeout: 15000, what: 'rested in review again' });
     k.setHerdr((s) => { s.agents[t.agent.name] = 'working'; });
-    await p.until(`!!document.querySelector('#detail .dish > .rework-note')`, 'being reworked again', 15000);
+    await p.until(`!!document.querySelector('#pass-list .k-rework[data-open="${a.id}"]')`, 'being reworked again', 15000);
     assert.equal(await p.eval(`!!document.querySelector('#detail .dish > .updated')`), false);
     await k.post('/api/report', { id: a.id, kind: 'done', text: 'The third report.' });
     await p.until(`/^Updated .*The third report\\.$/.test(document.querySelector('#detail .dish > .updated p')?.textContent)`, 'the third, above the report');
-    assert.equal(await p.eval(`!!document.querySelector('#detail .dish > .rework-note')`), false);
     assert.match(await p.text('#detail .dish > .updated details'), /1 earlier.*The second report\./s);
     assert.equal(await p.eval(`!!document.querySelector('#pass-list .k-rework')`), false);
     await k.post(`/api/tasks/${a.id}/served`);
