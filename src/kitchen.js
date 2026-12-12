@@ -12,7 +12,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import * as H from './herdr.js';
 import { HOME, loadConfig, saveConfig } from './store.js';
-import { stoveBrief, crewBriefs } from './briefs.js';
+import { stoveBrief, crewBriefs, byTimer } from './briefs.js';
 import { choose, seedKitchen, tastingDir, worktreeDir, scratchDir } from './ingredients.js';
 import { HARNESSES, harness, startArgs } from './harness.js';
 import os from 'node:os';
@@ -311,6 +311,16 @@ export class Kitchen {
     }
     // One PR, or one per repository in a folder of them.
     const prs = [...(a.prs || []), a.pr].filter((u) => typeof u === 'string' && /^https?:\/\//.test(u));
+    // Quiet: a timer's run with nothing new goes straight to Done, so the pass
+    // only holds what needs the patron. Only a timer's ticket, and never with a PR.
+    if (a.quiet) {
+      if (!byTimer(t)) throw Object.assign(new Error(`${id} is not a timer's ticket: report it without --quiet, for the patron to review`), { status: 409 });
+      if (prs.length) throw Object.assign(new Error('a PR is news: report it without --quiet'), { status: 400 });
+      t.report = { text: a.text || '', at: now(), quiet: true };
+      this.note(t, 'cook', 'done', [a.text, '(quietly: nothing new, so straight to Done)'].filter(Boolean).join('\n'));
+      await this.move(t, 'served', `${id} is done, quietly: nothing new`);
+      return t;
+    }
     if (prs.length) { t.prs = [...new Set(prs)]; t.pr = t.prs[0]; }
     const tree = (t.ingredients || []).some((i) => i.startsWith('worktree'));
     const said = t.prs?.length ? t.prs.map((u) => `PR: ${u}`).join('\n') : tree ? 'No PR: the branch is ready.' : '';

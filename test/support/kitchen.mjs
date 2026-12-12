@@ -69,7 +69,10 @@ export async function startKitchen({ config = {}, herdr = {}, gh = {}, env: extr
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify(cfg, null, 2));
   // A kitchen from before: its state, imported on start as an old state.json is.
   if (state) fs.writeFileSync(path.join(home, 'state.json'), JSON.stringify(state));
-  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, LPF_HOME: home, LPF_PORT: String(port), LPF_URL: `http://127.0.0.1:${port}`,
+  // Not the agent's own: run from a cook's pane, LPF_TICKET and LPF_ROLE would
+  // make every lpf call in the tests a cook's or the chef's.
+  const { LPF_TICKET, LPF_ROLE, LPF_VAULT, ...outer } = process.env;
+  const env = { ...outer, PATH: `${bin}:${process.env.PATH}`, LPF_HOME: home, LPF_PORT: String(port), LPF_URL: `http://127.0.0.1:${port}`,
     FAKE_HERDR_STATE: stateFile, FAKE_HERDR_LOG: logFile, FAKE_GH_STATE: ghFile, FAKE_GH_LOG: ghLog, ...extraEnv };
   const proc = spawn(process.execPath, [LPF, 'serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
