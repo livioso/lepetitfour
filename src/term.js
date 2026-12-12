@@ -87,7 +87,18 @@ const session = (id, agent) => {
   if (!s || s.agent !== agent) throw Object.assign(new Error('no such terminal'), { status: 404 });
   return s;
 };
-export const write = (id, agent, data) => session(id, agent).p.write(data);
+// What the patron typed in an agent's terminal and has not sent: a prompt from the
+// kitchen would go out together with it. Typed in herdr itself, it is not seen here.
+const drafts = new Set(); // agent names
+export function typed(agent, data) {
+  if (/^[\r\x03\x15]$/.test(data)) return void drafts.delete(agent); // Enter, Ctrl-C, Ctrl-U
+  // The mouse, the arrows and the terminal's own answers are not words.
+  const words = data.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[M[\s\S]{3}|\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1bO[\s\S]/g, '');
+  if (/[^\x00-\x1f\x7f]/.test(words)) drafts.add(agent);
+  if (words.endsWith('\r') && !data.includes('\x1b')) drafts.delete(agent);
+}
+export const unsent = (agent) => drafts.has(agent);
+export const write = (id, agent, data) => { session(id, agent).p.write(data); typed(agent, data); };
 export const resize = (id, agent, cols, rows) => {
   if (!(cols > 0 && rows > 0 && cols < 1000 && rows < 500)) return;
   const s = session(id, agent);

@@ -793,3 +793,11 @@ html.kb .term.big { inset: 8px 8px auto; height: calc(var(--seen) - 16px); }
   html.kb .side { display: none; }
   html.kb #new-ticket { height: var(--seen); }
 }
+
+/* The report was updated after feedback: what changed, in a quiet line above it. */
+.updated { padding-bottom: 12px; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 1.5; color: var(--muted); }
+.updated p { margin: 0; }
+.updated p + p, .updated details { margin-top: 4px; }
+.updated b { margin-right: 8px; font-weight: 600; color: var(--copper); }
+.updated summary { cursor: pointer; font-size: 12px; }
+.updated details p { margin-top: 4px; }

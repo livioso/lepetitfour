@@ -3,7 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startKitchen, until, sleep } from './support/kitchen.mjs';
-import { endReason } from '../src/term.js';
+import { endReason, typed, unsent } from '../src/term.js';
 
 let k;
 before(async () => { k = await startKitchen({ config: { parallel: 12 }, herdr: { startAfter: 600 } }); });
@@ -84,4 +84,15 @@ test('taken over by another window: not taken back by itself', async () => {
 test("herdr's reason is its last line, not the same words on an agent's screen", () => {
   assert.equal(endReason('x\r\nherdr: server shut down: terminal attach taken over\r\n'), 'terminal attach taken over');
   assert.equal(endReason('herdr: server shut down: quoted by the agent\r\nmore of its screen'), null);
+});
+
+test('words typed and not sent are known; keys, the mouse and pastes told apart', () => {
+  const after = (...keys) => { typed('a', '\r'); for (const x of keys) typed('a', x); return unsent('a'); };
+  assert.equal(after('h', 'i'), true);
+  assert.equal(after('h', 'i', '\r'), false);
+  assert.equal(after('hi\r'), false);
+  assert.equal(after('h', '\x03'), false);
+  assert.equal(after('\x1b[A', '\x1b[<0;10;5M', '\x1b[I', '\x1b[?1;2c', '\x1b]11;rgb:ff/ff/ff\x07'), false);
+  assert.equal(after('\x1b[200~a paste\r\x1b[201~'), true);
+  assert.equal(after('h', '\x1b[A'), true, 'an arrow does not send it');
 });

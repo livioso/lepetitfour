@@ -326,6 +326,20 @@ function drawDiagram(src) {
     .finally(() => render());
 }
 
+// Reported more than once: when, and what changed, in a quiet line above the report.
+// The cook says it itself, in the words it reported with; earlier ones are folded.
+function updatedHtml(t) {
+  // While it is reworked, the line above says so and from when the report is: one at a time.
+  if (reworking(t)) return '';
+  const said = t.notes.filter((n) => n.kind === 'done');
+  const words = (n) => n.text.split('\n').filter((l) => !/^(PR: |No PR: the branch is ready\.$)/.test(l)).join('\n').replace(/^No PR: the branch is ready\.\s*/, '');
+  const quiet = t.unreported ? `<p class="unreported">Worked again at ${hhmm(t.unreported.at)}, report not updated. The answer is in the Terminal.</p>` : '';
+  if (said.length < 2) return quiet && `<div class="updated">${quiet}</div>`;
+  const [last, ...before] = said.slice(1).reverse();
+  return `<div class="updated"><p><b>Updated ${hhmm(last.at)}</b>${esc(words(last))}</p>${quiet}
+    ${before.length ? `<details><summary>${before.length} earlier</summary>${before.map((n) => `<p><b>${hhmm(n.at)}</b>${esc(words(n))}</p>`).join('')}</details>` : ''}</div>`;
+}
+
 function dishHtml(t, d) {
   const src = (f) => `/api/tasks/${t.id}/tasting/${encodeURIComponent(f)}`;
   let card = d?.card || t.report?.text || t.notes.filter((n) => n.kind === 'done').at(-1)?.text || '';
@@ -340,7 +354,7 @@ function dishHtml(t, d) {
   if (!card) return '<div class="empty">No report.</div>';
   const review = t.station === 'tasting' || reworking(t);
   const onCard = review ? comments(t.id).map((c, i) => [c, i]).filter(([c]) => !c.file) : [];
-  return `<section class="dish${review ? ' reviewing' : ''}" data-id="${t.id}">${reworking(t) ? `<p class="rework-note"><i class="dot working"></i> The agent is working on your feedback. This is its report${t.report?.at ? ` from ${hhmm(t.report.at)}` : ''}, until it reports again.</p>` : ''}<div class="card md">${cardMd(card)}</div>
+  return `<section class="dish${review ? ' reviewing' : ''}" data-id="${t.id}">${reworking(t) ? `<p class="rework-note"><i class="dot working"></i> The agent is working on your feedback. This is its report${t.report?.at ? ` from ${hhmm(t.report.at)}` : ''}, until it reports again.</p>` : ''}${updatedHtml(t)}<div class="card md">${cardMd(card)}</div>
     ${onCard.length ? `<div class="card-comments">${onCard.map(([c, i]) => `<div class="quote">${c.picture ? `picture <b>${esc(c.picture)}</b>` : `“${esc(c.quote.slice(0, 160))}${c.quote.length > 160 ? '…' : ''}”`}</div>${commentHtml(c, i)}`).join('')}</div>` : ''}
 </section>`;
 }
