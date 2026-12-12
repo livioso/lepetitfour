@@ -406,7 +406,7 @@ function fullHtml(t, d) {
   const noteLi = (by, text, html = false) => `<li><div class="by">${by}</div><div class="text${html ? ' md' : ''}">${html ? text : esc(text)}</div></li>`;
   const when = (iso) => (ago(iso) === 'just now' ? 'just now' : `${ago(iso)} ago`);
   const orderHtml = `<ul class="notes">${t.body ? noteLi(`${esc(who(t.by || 'patron'))} · ordered · ${orderedLine(t)} · ${when(t.createdAt)}`, md(linkNamed(t.body)), true) : ''}${t.notes.map((n) => noteLi(`${esc(who(n.by))} · ${esc(n.kind)} · ${when(n.at)}`, n.text)).join('')}</ul>${factsHtml(t, true)}`;
-  const nav = (tabs, tab) => `<nav class="tabs">${tabs.map(([k, label]) => `<a class="${k === tab ? 'on' : ''}" href="#/${needsOnly ? 'needs' : 'kitchen'}/${t.id}/${k}" data-tab="${k}" data-id="${t.id}">${label}${TAB_KEY[k] ? `<kbd class="k">${TAB_KEY[k]}</kbd>` : ''}</a>`).join('')}<span class="tab-keys"><kbd class="k">[</kbd><kbd class="k">]</kbd></span></nav>`;
+  const nav = (tabs, tab) => `<nav class="tabs">${tabs.map(([k, label]) => `<a class="${k === tab ? 'on' : ''}" href="#/${needsOnly ? 'needs' : 'kitchen'}/${t.id}/${k}" data-tab="${k}" data-id="${t.id}"><span class="lbl" data-label="${label}">${label}</span>${TAB_KEY[k] ? `<kbd class="k">${TAB_KEY[k]}</kbd>` : ''}</a>`).join('')}<span class="tab-keys"><kbd class="k">[</kbd><kbd class="k">]</kbd></span></nav>`;
   const pick = (tabs, first = tabs[0][0]) => { const tab = tabOf.get(t.id); return tabs.some(([k]) => k === tab) ? tab : first; };
   const nFiles = (d?.diffstat || '').split('\n').length - 1;
   // Changes only when there are some: a research ticket, or one not yet committed, has none to show.

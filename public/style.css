@@ -174,7 +174,7 @@ code { font: 12px var(--mono); background: var(--steel); padding: 1px 5px; borde
 .drawer > header h2 { font-size: 20px; }
 .drawer .head-title { flex: 1; }
 /* No padding on top: a header that sticks (a file's, in Changes) sticks right at the edge, with nothing showing above it. */
-.drawer .body { padding: 0 20px 40px; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; }
+.drawer .body { padding: 0 20px 40px; overflow-y: auto; scrollbar-gutter: stable; display: flex; flex-direction: column; gap: 18px; }
 .drawer .body > :first-child { margin-top: 16px; }
 .tid { font: 600 12px var(--mono); color: var(--copper); }
 .id-plain { font: 12px var(--mono); }
@@ -455,6 +455,9 @@ details.ingredient .md { padding: 6px 0 2px 16px; color: var(--ink); }
 /* a ticket at tasting, in tabs */
 .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); }
 .tabs a { all: unset; cursor: pointer; padding: 7px 12px; font-size: 13.5px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tabs a .lbl { display: inline-grid; }
+/* The label again, unseen, in the bold of the open tab: its room is kept, so no tab moves as another opens. */
+.tabs a .lbl::after { content: attr(data-label); font-weight: 600; height: 0; overflow: hidden; visibility: hidden; }
 .tabs a:hover { color: var(--ink); }
 .tabs a.on { color: var(--ink); font-weight: 600; border-bottom-color: var(--copper); }
 ul.files { margin: 0; padding: 0; list-style: none; font: 12.5px/1.8 var(--mono); }
