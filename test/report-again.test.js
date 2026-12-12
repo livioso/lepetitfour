@@ -4,7 +4,7 @@ import { startKitchen, ticketAt, until } from './support/kitchen.mjs';
 const W = { timeout: 50000 };
 const nudges = (k, n) => k.called('agent', 'prompt', n).filter((c) => /have not reported/.test(c[3]));
 test('worked after review and did not report: asked once, then rests; a report clears it', async () => {
-  const k = await startKitchen();
+  const k = await startKitchen({ env: { LPF_REST_MS: '3000' } });
   try {
     const a = (await k.post('/api/tickets', { body: 'x' })).body;
     const t = await until(async () => { const x = await k.task(a.id); return x.agent?.status === 'idle' && x; }, { ...W, what: 'idle' });

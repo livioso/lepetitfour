@@ -26,6 +26,6 @@ cd ~/Code/myrepo && lpf
 
 Or let your coding agent do it: *Set up Le Petit Four for me: https://livioso.github.io/lepetitfour/install.md*
 
-`lpf` checks what it needs (Node 22.5+, git, herdr, Claude Code or opencode; `gh` for PRs) and says how to get what is missing. Then it sets up the kitchen on the repository, opens it, and opens the board. `lpf doctor` runs the checks alone.
+`lpf` checks what it needs (Node 22.13+, git, herdr, Claude Code or opencode; `gh` for PRs) and says how to get what is missing. Then it sets up the kitchen on the repository, opens it, and opens the board. `lpf doctor` runs the checks alone.
 
 Press `?` on the board for the keys.
