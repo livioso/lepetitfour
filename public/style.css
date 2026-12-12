@@ -698,7 +698,8 @@ button.link:hover { text-decoration: underline; }
   .lines tr.timer .run-now:not(.quiet) { visibility: visible; }
   .run-now { min-height: 34px; }
   /* Under 16px, an iPhone zooms the page in when a field is tapped: whatever a field's own rule says. */
-  :is(input, select, textarea):not(.term *) { font-size: 16px !important; }
+  :is(input, select, textarea) { font-size: 16px !important; }
+  .term-screen { font-size: 16px; } /* it takes the keys itself; its text is drawn, at its own size */
 }
 
 /* On a phone: the sidebar is a bar of five named places at the bottom, by the thumb. */
@@ -783,4 +784,12 @@ button.link:hover { text-decoration: underline; }
   .wiz-foot .btn.primary { flex: 1; }
   .wiz-foot .form-keys { display: none; }
   .timer-acts { margin: 0; }
+}
+
+/* The phone's keyboard is up (app.js: fitKeyboard): the board is what is seen above it. */
+html.kb body { height: var(--seen); }
+html.kb .term.big { inset: 8px 8px auto; height: calc(var(--seen) - 16px); }
+@media (max-width: 640px) {
+  html.kb .side { display: none; }
+  html.kb #new-ticket { height: var(--seen); }
 }
