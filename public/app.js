@@ -8,6 +8,7 @@ import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import qrcode from './vendor/qrcode.js';
 import { TERM_THEME, tame, cellAt, mouseMods, sgrMouse, wheelSteps, wheelCodes } from './term-colors.js';
+import { speedUp } from './term-speed.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 
@@ -987,6 +988,7 @@ function openTerm(who) {
     t.fit = new G.FitAddon();
     t.term.loadAddon(t.fit);
     t.term.open(t.box);
+    speedUp(t.term);
     t.fit.fit();
     t.fit.observeResize();
     t.term.onData((data) => post({ data }));
