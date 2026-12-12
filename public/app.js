@@ -120,6 +120,10 @@ document.addEventListener('click', (e) => {
 const hhmm = (iso) => { const d = new Date(iso); const same = d.toDateString() === new Date().toDateString();
   return d.toLocaleString([], same ? { hour: '2-digit', minute: '2-digit' } : { weekday: 'short', hour: '2-digit', minute: '2-digit' }); };
 
+// Reviewed once, and its agent works on the patron's feedback: on the stove again
+// (the server's word for it is backFromReview), its last report still good to read.
+const reworking = (t) => t.station === 'stove' && !!t.backFromReview;
+
 function statusOf(t) {
   // Three words: working, needs you (and why), done.
   const needs = (why) => ({ dot: 'needs', text: `needs you · ${why}` });
@@ -134,6 +138,7 @@ function statusOf(t) {
   if (a.paused) return needs('usage limit');
   if (a.status === 'gone') return needs('agent gone');
   if (a.idleNoReport) return needs(`${a.status === 'blocked' ? 'at a prompt' : 'idle'} ${ago(a.idleSince || a.startedAt)}`);
+  if (reworking(t)) return { dot: 'working', text: `reworking · ${ago(t.movedAt)}` };
   return { dot: 'working', text: `working · ${ago(a.startedAt)}` };
 }
 
@@ -156,7 +161,16 @@ function allAsks() {
   return out.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
-const askLine = ({ kind, t }) => (kind === 'review' ? (t.notes.filter((n) => n.kind === 'done').at(-1)?.text.split('\n').at(-1) || 'Done: review it.') : kind === 'error' ? t.needs.text : `The agent ${t.agent.status === 'gone' ? 'is gone' : `has been quiet for ${ago(t.agent.idleSince || t.agent.startedAt)}`}.`);
+// Reworked after a review: they keep a place on the pass, below what waits, but
+// are not counted, since nothing is asked of the patron. One whose agent is stuck
+// is an ask like any other, and is listed there instead.
+function reworks() {
+  const asked = new Set(asks().map((a) => a.t.id));
+  return K.state.tasks.filter((t) => reworking(t) && !asked.has(t.id)).sort((a, b) => Date.parse(a.movedAt) - Date.parse(b.movedAt));
+}
+const lastWord = (t) => t.notes.filter((n) => n.kind === 'done').at(-1)?.text.split('\n').at(-1) || '';
+
+const askLine = ({ kind, t }) => (kind === 'review' ? (lastWord(t) || 'Done: review it.') : kind === 'error' ? t.needs.text : `The agent ${t.agent.status === 'gone' ? 'is gone' : `has been quiet for ${ago(t.agent.idleSince || t.agent.startedAt)}`}.`);
 
 const thread = (id) => K.state.chat.filter((m) => m.with === id);
 const unread = (id) => thread(id).slice(K.state.read?.[id] || 0).filter((m) => m.from !== 'patron').length;
@@ -295,9 +309,9 @@ function dishHtml(t, d) {
     .replace(/^(>[ \t]*)\[!(\w+)\][+-]?[ \t]*/gm, (_, q, k) => `${q}**${k.toUpperCase()}** `)
     .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, a, b) => b || a);
   if (!card) return '<div class="empty">No report.</div>';
-  const review = t.station === 'tasting';
+  const review = t.station === 'tasting' || reworking(t);
   const onCard = review ? comments(t.id).map((c, i) => [c, i]).filter(([c]) => !c.file) : [];
-  return `<section class="dish${review ? ' reviewing' : ''}" data-id="${t.id}"><div class="card md">${cardMd(card)}</div>
+  return `<section class="dish${review ? ' reviewing' : ''}" data-id="${t.id}">${reworking(t) ? `<p class="rework-note"><i class="dot working"></i> The agent is working on your feedback. This is its report${t.report?.at ? ` from ${hhmm(t.report.at)}` : ''}, until it reports again.</p>` : ''}<div class="card md">${cardMd(card)}</div>
     ${onCard.length ? `<div class="card-comments">${onCard.map(([c, i]) => `<div class="quote">${c.picture ? `picture <b>${esc(c.picture)}</b>` : `“${esc(c.quote.slice(0, 160))}${c.quote.length > 160 ? '…' : ''}”`}</div>${commentHtml(c, i)}`).join('')}</div>` : ''}
 </section>`;
 }
@@ -335,7 +349,8 @@ function changesHtml(t, d) {
   </div>`;
 }
 
-// At tasting and served, a ticket is read in tabs: card, changes, terminal, the order.
+// At tasting and served, and while it is reworked, a ticket is read in tabs:
+// card, changes, the order, terminal.
 
 function fullHtml(t, d) {
   const acts = [];
@@ -352,12 +367,13 @@ function fullHtml(t, d) {
   const nFiles = (d?.diffstat || '').split('\n').length - 1;
   // Changes only when there are some: a research ticket, or one not yet committed, has none to show.
   const changesTab = nFiles > 0 || d?.diff || prsOf(t).length > 1 ? [['changes', `Changes${nFiles > 0 ? ` · ${nFiles}` : ''}`]] : [];
-  if (['tasting', 'served'].includes(t.station)) {
+  if (['tasting', 'served'].includes(t.station) || reworking(t)) {
     const tabs = [['card', 'Report'], ...changesTab, ['order', 'Order'], ...(t.agent?.pane ? [['term', 'Terminal']] : [])];
     const tab = pick(tabs);
     const body = { card: () => dishHtml(t, d), changes: () => changesHtml(t, d), term: () => termSlot(t.id), order: () => orderHtml }[tab]();
     return { nav: nav(tabs, tab), body: `<div class="full" style="display:flex;flex-direction:column;gap:14px">
       ${acts.length ? `<div class="actions">${acts.join('')}</div>` : ''}
+      ${reworking(t) ? troubleHtml(t) : ''}
       ${body}</div>` };
   }
   // On the rail and on the stove, the same tabs: the changes so far, the order
@@ -752,9 +768,9 @@ function listHtml(only = null) {
 // when none is left. Undefined when not filtering, or the ticket is not open.
 function nextNeed(id) {
   if (!needsOnly || route.view !== 'kitchen' || route.id !== id) return undefined;
-  const ids = [...document.querySelectorAll('#pass-list [data-open]')].map((r) => r.dataset.open);
+  const ids = asks().map((a) => a.t.id);
   const i = ids.indexOf(id);
-  return ids[i + 1] || ids[i - 1] || null;
+  return (i < 0 ? ids[0] : ids[i + 1] || ids[i - 1]) || null;
 }
 
 // At the pass with no ticket open, one that newly needs the patron opens by
@@ -770,9 +786,10 @@ function autoOpen() {
 }
 
 // The pass, as an inbox: oldest first, each with why it waits. Missed timers too
-// (they open on the Timers page).
+// (they open on the Timers page). Below them, apart, what is being reworked.
 function renderPass() {
   const list = asks();
+  const again = reworks();
   const missed = K.schedules.filter((x) => x.missed);
   $('#pass-count').textContent = list.length + missed.length ? `${list.length + missed.length} waiting` : '';
   $('#pass-list').innerHTML = list.map((a) => `<div class="li k-${a.kind} ${a.t.id === route.id ? 'on' : ''}" data-open="${a.t.id}">
@@ -781,6 +798,9 @@ function renderPass() {
     + missed.map((x) => `<div class="li k-idle" data-schedule="${x.id}"><span class="txt"><span class="top"><span class="name">${esc(x.title)}</span></span>
         <span class="kind">Missed timer</span><span class="preview">${esc(missedLine(x))}</span></span></div>`).join('')
     || '<div class="empty" style="padding:6px 18px">Nothing waits for you.</div>';
+  if (again.length) $('#pass-list').innerHTML += `<h3 class="list-group">Being reworked</h3>` + again.map((t) => `<div class="li k-rework ${t.id === route.id ? 'on' : ''}" data-open="${t.id}">
+      <span class="txt"><span class="top"><span class="name">${esc(t.title)}</span><span class="when">${esc(ago(t.movedAt))}</span></span>
+        <span class="kind"><i class="dot working"></i> On your feedback</span><span class="preview">${esc(lastWord(t))}</span></span></div>`).join('');
   $('#pass-empty').innerHTML = list.length + missed.length ? '<div class="empty-pane">Pick one on the left.</div>' : UP_TO_DATE;
 }
 
@@ -867,7 +887,7 @@ function render() {
   else $('#detail').hidden = true;
   if (openFirst && route.view === 'kitchen') {
     openFirst = false;
-    const first = needsOnly && !route.id && document.querySelector('#pass-list [data-open]')?.dataset.open;
+    const first = needsOnly && !route.id && asks()[0]?.t.id;
     if (first) { route = { view: 'kitchen', id: first }; history.replaceState(null, '', `#/needs/${first}`); renderKitchen(); }
   }
   mountTerms();

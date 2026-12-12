@@ -283,6 +283,38 @@ describe('the board', { skip, concurrency: false }, () => {
     await p.key('Escape', { keyCode: 27 });
   });
 
+  test('told to change something in review, it stays on the pass, apart and not counted, its report still there', async () => {
+    const a = (await k.post('/api/tickets', { body: 'Rework me' })).body;
+    const t = await until(async () => { const x = await k.task(a.id); return x.agent?.status === 'idle' && x; }, { timeout: 15000, what: 'idle' });
+    await k.post('/api/report', { id: a.id, kind: 'done', text: 'The first report.' });
+    await p.goto(`${k.url}/#/needs/${a.id}`);
+    await p.until(`!!document.querySelector('#pass-list .k-review[data-open="${a.id}"]')`, 'waiting on the pass');
+    const waiting = await p.text('#pass-count');
+    await until(async () => (await k.task(a.id)).agent.restedInReview, { timeout: 15000, what: 'rested in review' });
+    k.setHerdr((s) => { s.agents[t.agent.name] = 'working'; });
+    await p.until(`!!document.querySelector('#pass-list .k-rework[data-open="${a.id}"]')`, 'being reworked, on the pass', 15000);
+    assert.equal(await p.eval(`!!document.querySelector('#pass-list .k-review[data-open="${a.id}"]')`), false, 'listed once');
+    assert.notEqual(await p.text('#pass-count'), waiting, 'not counted as waiting');
+    assert.match(await p.text('#detail .dish'), /working on your feedback[\s\S]*The first report\./);
+    assert.ok(await shown(p, '#detail .dish.reviewing'), 'still open to comments');
+    // Nothing waits: the pass does not open it by itself.
+    await p.goto(`${k.url}/#/kitchen`);
+    await p.click('a[data-nav="needs"]');
+    await p.until(`!!document.querySelector('#pass-list .k-rework[data-open="${a.id}"]')`, 'the pass');
+    assert.equal(await p.eval('location.hash'), '#/needs');
+    // Its agent stuck at a prompt or gone is an ask, and it is listed once, there.
+    k.setHerdr((s) => { delete s.agents[t.agent.name]; });
+    await p.until(`!!document.querySelector('#pass-list .k-idle[data-open="${a.id}"]')`, 'an ask: its agent is gone', 20000);
+    assert.equal(await p.eval(`document.querySelectorAll('#pass-list [data-open="${a.id}"]').length`), 1);
+    k.setHerdr((s) => { s.agents[t.agent.name] = 'working'; });
+    await p.until(`!!document.querySelector('#pass-list .k-rework[data-open="${a.id}"]')`, 'at work again', 15000);
+    // It reports again: it waits for the patron, with the new report.
+    await k.post('/api/report', { id: a.id, kind: 'done', text: 'The second report.' });
+    await p.until(`!!document.querySelector('#pass-list .k-review[data-open="${a.id}"]')`, 'waiting again');
+    assert.equal(await p.eval(`!!document.querySelector('#pass-list .k-rework')`), false);
+    await k.post(`/api/tasks/${a.id}/served`);
+  });
+
   test('no errors along the way', () => {
     assert.deepEqual(p.errors, []);
   });
