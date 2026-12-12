@@ -482,7 +482,6 @@ function headActs(t, more = '') {
   if (t.station === 'tasting') {
     b.push(`<button class="btn small primary" data-act="served" data-id="${t.id}" title="Done (D)">Done<kbd class="k">D</kbd></button>`);
   }
-  if (t.station === 'stove' && (t.agent || t.needs?.kind === 'error')) b.push(`<button class="btn small" data-act="restart" data-id="${t.id}" title="Restart (⇧R)">Restart<kbd class="k">⇧R</kbd></button>`);
   const n = agentHears(t) && canReview(t) ? 0 : comments(t.id).length; // its agent hears: they are sent from the bar
   if (t.station !== 'tickets') b.push(`<button class="btn small${n ? ' sendback' : ''}" data-act="follow-up" data-id="${t.id}" title="Follow up (F)">Follow up${n ? ` · ${n} comment${n > 1 ? 's' : ''}` : ''}<kbd class="k">F</kbd></button>`);
   if (['tickets', 'stove'].includes(t.station)) b.push(`<button class="btn small ghost" data-act="served" data-id="${t.id}" title="Stops its agent; the branch stays">Done</button>`);
@@ -1691,7 +1690,6 @@ const KEYS = [
   ['On the open ticket', [
     ['d', 'Done (when ready for review)', () => ticketOpen() && press(inDrawer('[data-act="served"].primary'))],
     ['f', 'Follow up, with your comments', null], // its own handler: it also works on the row under the mouse
-    ['⇧R', 'Restart its agent', () => ticketOpen() && press(inDrawer('[data-act="restart"]'))],
     ['t', 'into its terminal', () => ticketOpen() && intoTerm()],
     ['r', 'its report', () => ticketOpen() && press(inDrawer('.tabs [data-tab="card"]'))],
     ['c', 'its changes (the code)', () => ticketOpen() && press(inDrawer('.tabs [data-tab="changes"]'))],
