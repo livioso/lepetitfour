@@ -212,7 +212,7 @@ const unread = (id) => thread(id).slice(K.state.read?.[id] || 0).filter((m) => m
 
 const comments = (id) => { try { return JSON.parse(localStorage.getItem(`lpf-review-${id}`)) || []; } catch { return []; } };
 const saveComments = (id, list) => { list.length ? localStorage.setItem(`lpf-review-${id}`, JSON.stringify(list)) : localStorage.removeItem(`lpf-review-${id}`); render(); };
-const commentHtml = (c, i) => `<div class="rc" data-edit-comment="${i}"><span class="rc-text">${md(c.text)}</span><button class="icon" data-rm-comment="${i}" title="Remove">✕</button></div>`;
+const commentHtml = (c, i) => `<div class="rc" data-edit-comment="${i}"><div class="rc-text">${md(c.text)}</div><span class="rc-acts"><button>Edit</button><button data-rm-comment="${i}">Delete</button></span></div>`;
 // Said from the follow-up's side: the card is the earlier order's, not the new cook's own.
 const whereOf = (c, id) => (c.file ? `\`${c.file}:${c.line}\`${c.code ? ` (\`${c.code.trim().slice(0, 120)}\`)` : ''}` : c.picture ? `the picture \`${c.picture}\` in ${id}'s tasting card` : `${id}'s tasting card, at "${c.quote.slice(0, 200)}"`);
 // What the cook is told: every comment, where it is, and the patron's overall word.
@@ -251,13 +251,22 @@ function diffHtml(diff, id, files = []) {
     const line = kind === 'del' ? oldN : newN, side = kind === 'del' ? '-' : '+';
     if (kind !== 'add') oldN++;
     if (kind !== 'del') newN++;
-    const at = list.map((c, i) => [c, i]).filter(([c]) => c.file === cur.file && c.line === line && c.side === side);
-    cur.lines.push(`<div class="ln ${kind}"${id ? ` data-line="${line}" data-file="${esc(cur.file)}" data-side="${side}"` : ''}><span class="no">${o}</span><span class="no">${n}</span>${id ? '<button class="cmt" title="Comment on this line">+</button>' : ''}<span class="code">${esc(l.slice(1)) || ' '}</span></div>`
-      + at.map(([c, i]) => commentHtml(c, i)).join(''));
+    cur.lines.push({ line, side, code: l.slice(1) || ' ', html: `<div class="ln ${kind}"${id ? ` data-line="${line}" data-file="${esc(cur.file)}" data-side="${side}"` : ''}><span class="no">${o}</span><span class="no">${n}</span>${id ? '<button class="cmt" title="Comment on this line">+</button>' : ''}<span class="code">${esc(l.slice(1)) || ' '}</span></div>` });
   }
+  // Each comment under its line. The agent may have moved that line since: then
+  // where the same code is now, or, when it is gone, at the top of its file.
+  const lost = [];
+  list.forEach((c, i) => {
+    if (!c.file) return;
+    const part = parts.find((x) => x.file === c.file);
+    const same = (part?.lines || []).filter((x) => x.side === c.side && (c.code === undefined || x.code === c.code));
+    const at = same.find((x) => x.line === c.line) || (same.length === 1 ? same[0] : null);
+    if (at) at.html += commentHtml(c, i);
+    else (part ? (part.lost ||= []) : lost).push(`<div class="rc-was">${part ? '' : `${esc(c.file)} `}on a line that has changed since: <code>${esc((c.code || `line ${c.line}`).trim())}</code></div>${commentHtml(c, i)}`);
+  });
   // Files with no lines to show (binary, too big, only listed) still get their header.
   for (const f of files) if (!parts.some((x) => x.file === f.file)) parts.push({ file: f.file, lines: [`<div class="empty">${f.binary ? 'A binary file.' : f.status === 'deleted' ? 'Deleted.' : 'Too big to show here.'}</div>`] });
-  return parts.map(({ file, lines }) => {
+  return lost.join('') + parts.map(({ file, lines, lost: gone = [] }) => {
     const f = info.get(file) || {};
     const seen = viewed[file] === fileKey(f);
     const shut = fold.has(file) ? fold.get(file) : seen;
@@ -268,7 +277,7 @@ function diffHtml(diff, id, files = []) {
         ${n ? `<span class="pill">${n} comment${n > 1 ? 's' : ''}</span>` : ''}
         <span class="counts">${f.add ? `<b class="plus">+${f.add}</b>` : ''}${f.del ? ` <b class="minus">−${f.del}</b>` : ''}</span>
         ${id ? `<label class="viewed"><input type="checkbox" data-viewed="${esc(file)}" data-key="${fileKey(f)}"${seen ? ' checked' : ''}> Viewed</label>` : ''}</header>
-      <div class="dbody">${lines.join('')}</div></section>`;
+      <div class="dbody">${gone.join('')}${lines.map((x) => x.html ?? x).join('')}</div></section>`;
   }).join('');
 }
 
@@ -355,6 +364,7 @@ function dishHtml(t, d) {
   const onCard = review ? comments(t.id).map((c, i) => [c, i]).filter(([c]) => !c.file) : [];
   return `<section class="dish${review ? ' reviewing' : ''}" data-id="${t.id}">${reworking(t) ? `<p class="rework-note"><i class="dot working"></i> The agent is working on your feedback. This is its report${t.report?.at ? ` from ${hhmm(t.report.at)}` : ''}, until it reports again.</p>` : ''}${updatedHtml(t)}<div class="card md">${cardMd(card)}</div>
     ${onCard.length ? `<div class="card-comments">${onCard.map(([c, i]) => `<div class="quote">${c.picture ? `picture <b>${esc(c.picture)}</b>` : `“${esc(c.quote.slice(0, 160))}${c.quote.length > 160 ? '…' : ''}”`}</div>${commentHtml(c, i)}`).join('')}</div>` : ''}
+    ${review ? sendHtml(t, 'Message the agent, or select text to comment on it') : ''}
 </section>`;
 }
 
@@ -363,15 +373,20 @@ function dishHtml(t, d) {
 const reviewNote = new Map(); // ticket id -> what the patron writes to go with the comments (kept across redraws)
 const canReview = (t) => ['stove', 'tasting'].includes(t.station);
 const agentHears = (t) => !!t.agent?.name && !['starting', 'gone'].includes(t.agent.status);
+// The one place feedback is sent from, at the foot of the report and of the changes:
+// a word to the agent, the comments, or both.
+const touch = matchMedia('(hover: none)');
+function sendHtml(t, hint) {
+  const n = comments(t.id).length, many = `${n} comment${n > 1 ? 's' : ''}`;
+  if (!agentHears(t)) return n ? `<p class="muted small">${many} drafted. Its agent has stopped: Follow up sends them with a new order.</p>` : '';
+  return `<div class="review-send"><textarea rows="1" data-review-note="${t.id}" placeholder="${n ? 'Add a message (optional)' : hint}">${esc(reviewNote.get(t.id) || '')}</textarea><button class="btn small${n ? ' primary' : ''}" data-act="send-review" data-id="${t.id}" title="Send to the agent (${MOD}↵)">${n ? `Send ${many}` : 'Send'}</button></div>`;
+}
 function changesHtml(t, d) {
   if (!d) return '<div class="empty">Loading…</div>';
   const files = d.files || [];
   if (!files.length && !d.diff) return `<div class="empty">${t.station === 'stove' ? 'No changes yet: they show here as the agent writes them.' : 'No changes on its branch.'}</div>`;
   const id = canReview(t) ? t.id : null;
-  const n = comments(t.id).length, many = `${n} comment${n > 1 ? 's' : ''}`;
-  const send = !id || !n ? '' : agentHears(t)
-    ? `<div class="review-send"><textarea rows="2" data-review-note="${t.id}" placeholder="Anything to say with them? (optional)">${esc(reviewNote.get(t.id) || '')}</textarea><button class="btn primary small" data-act="send-review" data-id="${t.id}">Send ${many} to the agent</button></div>`
-    : `<p class="muted small">${many} drafted. Its agent has stopped: Follow up sends them with a new order.</p>`;
+  const send = id ? sendHtml(t, touch.matches ? 'Message the agent, or tap a line' : 'Message the agent, or comment on a line with +') : '';
   return `<div class="changes">
     ${files.length > 1 ? `<button class="fold-all" data-act="fold-all" data-id="${t.id}">Fold or unfold all</button>` : ''}
     <div class="diff${id ? ' review' : ''}">${diffHtml(d.diff || '', id, files)}</div>
@@ -468,7 +483,7 @@ function headActs(t, more = '') {
     b.push(`<button class="btn small primary" data-act="served" data-id="${t.id}" title="Done (D)">Done<kbd class="k">D</kbd></button>`);
   }
   if (t.station === 'stove' && (t.agent || t.needs?.kind === 'error')) b.push(`<button class="btn small" data-act="restart" data-id="${t.id}" title="Restart (⇧R)">Restart<kbd class="k">⇧R</kbd></button>`);
-  const n = comments(t.id).length;
+  const n = agentHears(t) && canReview(t) ? 0 : comments(t.id).length; // its agent hears: they are sent from the bar
   if (t.station !== 'tickets') b.push(`<button class="btn small${n ? ' sendback' : ''}" data-act="follow-up" data-id="${t.id}" title="Follow up (F)">Follow up${n ? ` · ${n} comment${n > 1 ? 's' : ''}` : ''}<kbd class="k">F</kbd></button>`);
   if (['tickets', 'stove'].includes(t.station)) b.push(`<button class="btn small ghost" data-act="served" data-id="${t.id}" title="Stops its agent; the branch stays">Done</button>`);
   const html = b.filter(Boolean).join('') + more;
@@ -500,11 +515,18 @@ async function fetchDetail(id) {
 function keepInputs(el, html) {
   const typed = [...el.querySelectorAll('textarea')].map((x) => [x.closest('[class]')?.className, x.value, !x.closest('[hidden]')]);
   const top = el.scrollTop;
+  const was = document.activeElement, at = was?.matches('textarea') && el.contains(was) ? [was.selectionStart, was.selectionEnd] : null;
+  const nth = at && !pop.contains(was) ? [...el.querySelectorAll('textarea')].filter((x) => !pop.contains(x)).indexOf(was) : -1;
+  const writing = el.contains(pop);
+  if (writing) { typed.splice([...el.querySelectorAll('textarea')].indexOf(pop.querySelector('textarea')), 1); document.body.append(pop); }
   el.innerHTML = html;
   el.querySelectorAll('textarea').forEach((x, i) => {
     const [, value, shown] = typed[i] || [];
-    if (value) x.value = value;
-      });
+    if (value && !x.dataset.reviewNote) x.value = value; // the note is drawn with its own words
+  });
+  if (writing && popFor) placePop();
+  const back = nth >= 0 ? [...el.querySelectorAll('textarea')].filter((x) => !pop.contains(x))[nth] : at && popFor ? pop.querySelector('textarea') : null;
+  if (back) { back.focus({ preventScroll: true }); back.setSelectionRange(...at); }
   el.scrollTop = top;
 }
 
@@ -908,6 +930,7 @@ function renderDrawer() {
 
 function render() {
   if (!K) return;
+  queueMicrotask(settlePop);
   const shown = route.view === 'kitchen' && needsOnly ? 'pass' : route.view;
   for (const v of ['crew', 'kitchen', 'pass', 'settings']) $(`#view-${v}`).hidden = shown !== v;
   renderNav();
@@ -946,6 +969,7 @@ setInterval(async () => {
   if (!id) return;
   await fetchDetail(id);
   if (DRAWER_VIEWS.includes(route.view)) renderDrawer();
+  settlePop();
   mountTerms();
 }, 4000);
 
@@ -1165,12 +1189,14 @@ document.addEventListener('click', async (e) => {
     try {
       if (A === 'send-review') {
         const list = comments(id);
-        if (!list.length) return toast('No comments to send.');
+        const note = (reviewNote.get(id) || '').trim();
+        if (!list.length && !note) { $(`[data-review-note="${id}"]`)?.focus(); return; }
         await post(`/api/tasks/${id}/feedback`, { words: reviewText(list, reviewNote.get(id) || '', id) });
-        reviewNote.delete(id);
-        localStorage.removeItem(`lpf-review-${id}`);
-        render();
-        return toast(`Sent ${list.length} comment${list.length > 1 ? 's' : ''} to the agent.`);
+        // Only what was sent goes: what was written while it was on its way stays.
+        if ((reviewNote.get(id) || '').trim() === note) reviewNote.delete(id);
+        const sent = list.map((c) => JSON.stringify(c));
+        saveComments(id, comments(id).filter((c) => { const i = sent.indexOf(JSON.stringify(c)); if (i >= 0) sent.splice(i, 1); return i < 0; }));
+        return toast(list.length ? `Sent ${list.length} comment${list.length > 1 ? 's' : ''} to the agent.` : 'Told the agent.');
       }
       if (A === 'feedback') {
         const ta = act.closest('.feedback').querySelector('textarea');
@@ -1260,8 +1286,33 @@ const selBtn = document.createElement('button');
 selBtn.className = 'btn small sel-comment'; selBtn.textContent = 'Comment'; selBtn.hidden = true;
 document.body.append(selBtn);
 
+// Under its line, pushing the code down, not over it. Its line gone meanwhile: at
+// the top of its file. No diff on screen any more: what is written is kept as a comment.
+function placePop() {
+  const { comment: c, index } = popFor;
+  for (const x of document.querySelectorAll('.ln.on, .rc.editing')) x.classList.remove('on', 'editing');
+  const card = index === undefined ? null : document.querySelector(`.diff [data-edit-comment="${index}"]`);
+  const file = document.querySelector(`.diff [data-dfile="${CSS.escape(c.file)}"]`);
+  if (!file) return; // settlePop keeps it
+  const same = [...file.querySelectorAll(`.ln[data-side="${c.side}"]`)].filter((x) => x.querySelector('.code').textContent === c.code);
+  const ln = same.find((x) => Number(x.dataset.line) === c.line) || (same.length === 1 ? same[0] : null);
+  pop.classList.add('inline');
+  ln?.classList.add('on');
+  if (card) { card.classList.add('editing'); card.after(pop); } else if (ln) ln.after(pop); else file.querySelector('.dbody').prepend(pop);
+}
 function openPop(at, id, comment, index) {
   popFor = { id, comment, index };
+  if (comment.file) {
+    pop.hidden = false; pop.style.left = pop.style.top = '';
+    pop.querySelector('.open-pic').hidden = true;
+    pop.querySelector('[data-pop=add]').textContent = index === undefined ? 'Add comment' : 'Save';
+    const ta = pop.querySelector('textarea');
+    ta.value = comment.text || '';
+    placePop();
+    ta.focus({ preventScroll: true });
+    return pop.scrollIntoView({ block: 'nearest' });
+  }
+  document.body.append(pop); pop.classList.remove('inline');
   const r = at.getBoundingClientRect ? at.getBoundingClientRect() : at; // an element, or a rectangle
   pop.hidden = false;
   pop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8))}px`;
@@ -1275,28 +1326,55 @@ function openPop(at, id, comment, index) {
   ta.value = comment.text || '';
   ta.focus();
 }
-function closePop() { pop.hidden = true; popFor = null; }
+function closePop() {
+  pop.hidden = true; popFor = null;
+  for (const x of document.querySelectorAll('.ln.on, .rc.editing')) x.classList.remove('on', 'editing');
+}
 function addFromPop() {
   const text = pop.querySelector('textarea').value.trim();
   if (!popFor) return;
   const list = comments(popFor.id);
   if (popFor.index !== undefined) { if (text) list[popFor.index].text = text; else list.splice(popFor.index, 1); } else if (text) list.push({ ...popFor.comment, text });
-  saveComments(popFor.id, list);
-  closePop();
+  const { id } = popFor;
+  closePop(); // first: the redraw must not place it again
+  saveComments(id, list);
 }
+// Elsewhere is clicked: an empty box closes, and words are never thrown away.
+const popHasWords = () => !!popFor && pop.querySelector('textarea').value.trim() !== (popFor.comment.text || '').trim();
+// The box is needed elsewhere, or its comments are sent: what is written in it becomes a comment first.
+const keepPop = () => (popHasWords() && pop.querySelector('textarea').value.trim() ? addFromPop() : closePop());
 pop.addEventListener('click', (e) => { const b = e.target.closest('[data-pop]'); if (b) (b.dataset.pop === 'add' ? addFromPop() : closePop()); });
 pop.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); addFromPop(); }
-  if (e.key === 'Escape') { e.preventDefault(); closePop(); }
+  if (e.key === 'Escape') { e.preventDefault(); popHasWords() ? pop.querySelector('textarea').blur() : closePop(); } // as in every field: the text stays
 });
+// Its diff is gone from the screen (another ticket or tab, its file folded): what was written is kept.
+function settlePop() { if (popFor?.comment.file && !(pop.offsetParent && pop.closest('.diff'))) keepPop(); }
 const reviewIdOf = (el) => el.closest('.dish.reviewing')?.dataset.id || el.closest('#detail')?.dataset.for;
 
 // The line's +, a picture, or a comment to change.
 document.addEventListener('click', (e) => {
-  const plus = e.target.closest('.diff.review .cmt');
-  if (plus) {
-    const ln = plus.closest('.ln'), id = reviewIdOf(ln);
+  // The + or the line's number; by touch, the whole line (a + that shows on hover never shows).
+  const plus = e.target.closest(touch.matches ? '.diff.review .ln' : '.diff.review .ln :is(.cmt, .no)');
+  if (plus && getSelection().isCollapsed) {
+    let ln = plus.closest('.ln'); const id = reviewIdOf(ln);
+    if (ln.classList.contains('on')) return pop.querySelector('textarea').focus(); // already writing here
+    if (popHasWords()) { // still writing on another line: that comment is added, as it is
+      const { file, line, side } = ln.dataset;
+      keepPop();
+      ln = document.querySelector(`.ln[data-file="${CSS.escape(file)}"][data-line="${line}"][data-side="${side}"]`);
+      if (!ln) return;
+    }
     return openPop(ln, id, { file: ln.dataset.file, line: Number(ln.dataset.line), side: ln.dataset.side, code: ln.querySelector('.code')?.textContent ?? '' });
+  }
+  if (!pop.contains(e.target) && e.target.closest('.dish.reviewing img, [data-rm-comment], [data-edit-comment], [data-act=send-review], [data-act=follow-up]')) {
+    const at = e.target.closest('[data-edit-comment]')?.dataset.editComment, rm = e.target.closest('[data-rm-comment]');
+    const img = e.target.closest('img')?.getAttribute('src');
+    if (popHasWords()) {
+      keepPop(); // redrawn: what was clicked is another element now, the same comment or picture
+      const now = rm ? document.querySelector(`[data-rm-comment="${at}"]`) : at !== undefined ? document.querySelector(`[data-edit-comment="${at}"]`) : img ? [...document.querySelectorAll('.dish.reviewing img')].find((x) => x.getAttribute('src') === img) : null;
+      if (now) { e.preventDefault(); e.stopPropagation(); return now.click(); }
+    } else if (popFor) closePop();
   }
   const img = e.target.closest('.dish.reviewing img');
   if (img && !e.target.closest('.diagram')) {
@@ -1308,7 +1386,7 @@ document.addEventListener('click', (e) => {
   if (rm) { const id = reviewIdOf(rm), list = comments(id); list.splice(Number(rm.dataset.rmComment), 1); return saveComments(id, list); }
   const ed = e.target.closest('[data-edit-comment]');
   if (ed && !e.target.closest('a')) { const id = reviewIdOf(ed), i = Number(ed.dataset.editComment); return openPop(ed, id, comments(id)[i], i); }
-  if (!pop.hidden && !e.target.closest('.comment-pop, .sel-comment')) closePop();
+  if (!pop.hidden && !e.target.closest('.comment-pop, .sel-comment') && !popHasWords()) closePop();
 }, true);
 
 // Text selected in the card: a Comment button beside it.
@@ -1326,7 +1404,7 @@ document.addEventListener('mouseup', () => setTimeout(() => {
 selBtn.addEventListener('mousedown', (e) => e.preventDefault());
 selBtn.addEventListener('click', () => {
   selBtn.hidden = true;
-  if (selQuote) openPop(selQuote.rect, selQuote.id, { quote: selQuote.quote });
+  if (selQuote) { keepPop(); openPop(selQuote.rect, selQuote.id, { quote: selQuote.quote }); }
   getSelection().removeAllRanges();
 });
 addEventListener('scroll', () => { selBtn.hidden = true; }, true);
@@ -1376,6 +1454,11 @@ const mentionField = (el) => el?.matches?.(Object.keys(MENTION).join(', ')) && e
 document.addEventListener('input', (e) => { if (mentionField(e.target)) showMentions(e.target); });
 // What goes with the review comments: kept while the diff is drawn again.
 document.addEventListener('input', (e) => { const id = e.target.dataset?.reviewNote; if (id) reviewNote.set(id, e.target.value); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || !e.target.dataset?.reviewNote) return;
+  e.preventDefault();
+  e.target.closest('.review-send').querySelector('button').click();
+});
 // A file marked viewed folds away; changed again, it is unviewed by itself (its key is its size).
 document.addEventListener('change', (e) => {
   const file = e.target.dataset?.viewed;
