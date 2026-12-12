@@ -225,7 +225,7 @@ const reviewText = (list, overall, id) => [
 const viewedOf = (id) => { try { return JSON.parse(localStorage.getItem(`lpf-viewed-${id}`)) || {}; } catch { return {}; } };
 const folded = new Map(); // ticket id -> Map of file -> folded by hand (true) or unfolded (false)
 const fileKey = (f) => `${f.add}/${f.del}`;
-const STATUS = { added: ['A', 'new'], deleted: ['D', 'deleted'], renamed: ['R', 'renamed'], modified: ['M', 'changed'] };
+const STATUS = { added: 'new', deleted: 'deleted', renamed: 'renamed' }; // said by its name; a changed file needs no word
 
 // The diff, a section per file: its header (fold, name, counts, viewed) stays
 // at the top while its lines scroll. Each line has its old and new number, and
@@ -260,12 +260,10 @@ function diffHtml(diff, id, files = []) {
     const f = info.get(file) || {};
     const seen = viewed[file] === fileKey(f);
     const shut = fold.has(file) ? fold.get(file) : seen;
-    const [letter, word] = STATUS[f.status] || STATUS.modified;
     const n = list.filter((c) => c.file === file).length;
     return `<section class="dfile${shut ? ' shut' : ''}" data-dfile="${esc(file)}">
       <header class="dhead"><button class="fold" data-fold="${esc(file)}" title="${shut ? 'Show' : 'Hide'} its changes">${shut ? '▸' : '▾'}</button>
-        <span class="st st-${esc(f.status || 'modified')}" title="${word}">${letter}</span><span class="path">${esc(file)}</span>
-        ${f.uncommitted ? '<span class="pill soft" title="Changed in the worktree, not committed yet">not committed</span>' : ''}
+        <span class="path">${esc(file)}</span>${STATUS[f.status] ? `<span class="st">${STATUS[f.status]}</span>` : ''}
         ${n ? `<span class="pill">${n} comment${n > 1 ? 's' : ''}</span>` : ''}
         <span class="counts">${f.add ? `<b class="plus">+${f.add}</b>` : ''}${f.del ? ` <b class="minus">−${f.del}</b>` : ''}</span>
         ${id ? `<label class="viewed"><input type="checkbox" data-viewed="${esc(file)}" data-key="${fileKey(f)}"${seen ? ' checked' : ''}> Viewed</label>` : ''}</header>
@@ -359,8 +357,8 @@ function dishHtml(t, d) {
 </section>`;
 }
 
-// The changes: what changed, file by file, to read and comment on. While the
-// agent works they are live (its uncommitted edits too); comments go to it.
+// The changes: the files and their diff, nothing else, to read and comment on.
+// While the agent works they are live (its uncommitted edits too); comments go to it.
 const reviewNote = new Map(); // ticket id -> what the patron writes to go with the comments (kept across redraws)
 const canReview = (t) => ['stove', 'tasting'].includes(t.station);
 const agentHears = (t) => !!t.agent?.name && !['starting', 'gone'].includes(t.agent.status);
@@ -369,27 +367,15 @@ function changesHtml(t, d) {
   const files = d.files || [];
   if (!files.length && !d.diff) return `<div class="empty">${t.station === 'stove' ? 'No changes yet: they show here as the agent writes them.' : 'No changes on its branch.'}</div>`;
   const id = canReview(t) ? t.id : null;
-  const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
-  const viewed = viewedOf(t.id), seen = files.filter((f) => viewed[f.file] === fileKey(f)).length;
   const n = comments(t.id).length, many = `${n} comment${n > 1 ? 's' : ''}`;
-  const nCommits = d.commits ? d.commits.split('\n').length : 0;
   const send = !id || !n ? '' : agentHears(t)
     ? `<div class="review-send"><textarea rows="2" data-review-note="${t.id}" placeholder="Anything to say with them? (optional)">${esc(reviewNote.get(t.id) || '')}</textarea><button class="btn primary small" data-act="send-review" data-id="${t.id}">Send ${many} to the agent</button></div>`
     : `<p class="muted small">${many} drafted. Its agent has stopped: Follow up sends them with a new order.</p>`;
   return `<div class="changes">
-    <div class="changes-head"><b>${files.length} file${files.length === 1 ? '' : 's'}</b> <b class="plus">+${add}</b> <b class="minus">−${del}</b>
-      ${d.uncommitted && t.station === 'stove' ? '<span class="pill now" title="The worktree as it is now, with what the agent has not committed yet">live</span>' : ''}
-      ${d.fromPr ? `<span class="pill soft" title="Read from GitHub: ${esc(d.fromPr.join(', '))}">from the PR${d.fromPr.length > 1 ? 's' : ''}</span>` : ''}
-      ${id ? `<span class="muted small">${seen} of ${files.length} viewed</span>` : ''}
-      ${id && n && agentHears(t) ? `<a href="#" class="small" data-jump-send="${t.id}">${many} drafted: send ↓</a>` : ''}
-      <span class="grow"></span>
-      <button class="btn small ghost" data-act="fold-all" data-id="${t.id}">Fold all</button><button class="btn small ghost" data-act="unfold-all" data-id="${t.id}">Unfold all</button></div>
-    ${nCommits ? `<details class="commits"><summary>${nCommits} commit${nCommits > 1 ? 's' : ''}</summary><pre class="stat">${esc(d.commits)}</pre></details>` : ''}
-    <ul class="files">${files.map((f) => `<li><span class="st st-${esc(f.status)}">${(STATUS[f.status] || STATUS.modified)[0]}</span> <a href="#" data-jump="${esc(f.file)}"${viewed[f.file] === fileKey(f) ? ' class="seen"' : ''}>${esc(f.file)}</a> <span class="counts">${f.add ? `<b class="plus">+${f.add}</b>` : ''}${f.del ? ` <b class="minus">−${f.del}</b>` : ''}</span></li>`).join('')}</ul>
+    ${files.length > 1 ? `<button class="fold-all" data-act="fold-all" data-id="${t.id}">Fold or unfold all</button>` : ''}
     <div class="diff${id ? ' review' : ''}">${diffHtml(d.diff || '', id, files)}</div>
-    ${d.cut ? '<p class="muted small">The diff is long: the rest is cut here. The list of files above has them all.</p>' : ''}
+    ${d.cut ? '<p class="muted small">The diff is long: the rest is cut here.</p>' : ''}
     ${send}
-    ${t.worktree?.branch ? `<p class="muted small">Branch <code>${esc(t.worktree.branch)}</code>${t.worktree.path ? ` · worktree <code>${esc(t.worktree.path)}</code>` : ''}</p>` : ''}
   </div>`;
 }
 
@@ -1124,16 +1110,7 @@ document.addEventListener('click', () => { if (!menu.hidden) setTimeout(closeMen
 document.addEventListener('click', async (e) => {
   const tabBtn = e.target.closest('[data-tab]');
   if (tabBtn) { e.preventDefault(); tabOf.set(tabBtn.dataset.id, tabBtn.dataset.tab); return go('kitchen', tabBtn.dataset.id); }
-  const jump = e.target.closest('[data-jump]');
-  const sectionOf = (file) => [...document.querySelectorAll('[data-dfile]')].find((x) => x.dataset.dfile === file);
   const setFold = (file, shut) => { const id = $('#detail').dataset.for, m = folded.get(id) || new Map(); m.set(file, shut); folded.set(id, m); };
-  if (jump) {
-    e.preventDefault();
-    if (sectionOf(jump.dataset.jump)?.classList.contains('shut')) { setFold(jump.dataset.jump, false); render(); }
-    return requestAnimationFrame(() => sectionOf(jump.dataset.jump)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-  }
-  const toSend = e.target.closest('[data-jump-send]');
-  if (toSend) { e.preventDefault(); const ta = document.querySelector('.review-send textarea'); ta?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return ta?.focus(); }
   const fold = e.target.closest('[data-fold]');
   if (fold) { setFold(fold.dataset.fold, !fold.closest('.dfile').classList.contains('shut')); return render(); }
   const act = e.target.closest('[data-act]');
@@ -1143,8 +1120,9 @@ document.addEventListener('click', async (e) => {
     const box = act.closest('.ask-box, .full');
     if (A === 'new-ticket') return openTicket();
     if (A === 'reload') return location.reload();
-    if (A === 'fold-all' || A === 'unfold-all') {
-      folded.set(id, new Map([...document.querySelectorAll('[data-dfile]')].map((x) => [x.dataset.dfile, A === 'fold-all'])));
+    if (A === 'fold-all') { // all folded: opens them all
+      const all = [...document.querySelectorAll('[data-dfile]')], shut = all.some((x) => !x.classList.contains('shut'));
+      folded.set(id, new Map(all.map((x) => [x.dataset.dfile, shut])));
       return render();
     }
     if (A === 'keys') return toggleKeys();
