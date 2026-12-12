@@ -984,7 +984,7 @@ function openTerm(who) {
   const el = document.createElement('div');
   el.className = 'term';
   el.innerHTML = '<div class="term-bar"><span class="dot"></span><span class="term-title">Terminal</span><span class="term-hint"></span><button class="term-big" title="Full screen">⤢</button></div><div class="term-screen"></div>';
-  const t = { who, el, box: el.querySelector('.term-screen'), hint: el.querySelector('.term-hint'), term: null, fit: null, sid: null, focused: false, queue: Promise.resolve() };
+  const t = { who, el, box: el.querySelector('.term-screen'), hint: el.querySelector('.term-hint'), term: null, fit: null, sid: null, focused: false, queue: Promise.resolve(), over: new AbortController() };
   el.addEventListener('focusin', () => { t.focused = true; el.classList.add('on'); });
   el.addEventListener('focusout', () => { t.focused = false; el.classList.remove('on'); });
   el.querySelector('.term-big').addEventListener('click', (e) => {
@@ -1001,7 +1001,8 @@ function openTerm(who) {
   const wipe = () => { t.term.reset(); t.term.write('\x1b[2J\x1b[H'); };
   const attach = () => {
     t.es?.close();
-    t.term.reset();
+    if (t.used) t.term.reset(); // a new terminal is empty already
+    t.used = true;
     state(true, 'attaching…');
     t.es = new EventSource(`/api/term/${encodeURIComponent(who)}?cols=${t.term.cols}&rows=${t.term.rows}`);
     t.es.onmessage = (e) => {
@@ -1069,17 +1070,22 @@ function openTerm(who) {
       if (!c || c.join() === last) return;
       last = c.join();
       sgr(32 + held + mods(e), c);
-    });
+    }, { signal: t.over.signal });
     window.addEventListener('mouseup', (e) => {
       if (held < 0 || t.closed) return;
       const c = cell(e) || last.split(',').map(Number);
       sgr(held + mods(e), c, true);
       held = -1;
-    });
+    }, { signal: t.over.signal });
     t.term.onResize(({ cols, rows }) => post({ cols, rows }));
     attach();
   }).catch((e) => { t.box.textContent = `The terminal could not load: ${e.message}`; });
-  t.close = () => { t.closed = true; t.es?.close(); t.fit?.dispose(); t.term?.dispose(); };
+  t.close = () => {
+    t.closed = true; t.es?.close(); t.fit?.dispose(); t.term?.dispose();
+    // What still listens on the page would keep the closed terminal in memory: ours, and one the library leaves behind.
+    t.over.abort();
+    if (t.term) document.removeEventListener('mouseup', t.term.handleMouseUp);
+  };
   terms.set(who, t);
   return t;
 }
