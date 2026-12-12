@@ -29,9 +29,13 @@ export async function openPage(url, { width = 1300, height = 800, app = false } 
     if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
     if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') errors.push(`${m.params.entry.text} ${m.params.entry.url || ''}`);
   });
+  // Chrome gone, or no answer: the test fails, it does not wait forever.
+  ws.addEventListener('close', () => { for (const [id, f] of pending) { pending.delete(id); f({ error: { message: 'the connection to Chrome closed' } }); } });
   const send = (method, params = {}) => new Promise((resolve, reject) => {
+    if (ws.readyState !== WebSocket.OPEN) return reject(new Error(`${method}: the connection to Chrome is closed`));
     const id = ++n;
-    pending.set(id, (m) => (m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result)));
+    const late = setTimeout(() => { pending.delete(id); reject(new Error(`${method}: no answer from Chrome in 30 s`)); }, 30_000);
+    pending.set(id, (m) => (clearTimeout(late), m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result)));
     ws.send(JSON.stringify({ id, method, params }));
   });
   await send('Runtime.enable');
