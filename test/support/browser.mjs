@@ -10,11 +10,12 @@ const CANDIDATES = [process.env.CHROME, '/Applications/Google Chrome.app/Content
   '/Applications/Chromium.app/Contents/MacOS/Chromium', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
 export const chrome = () => (process.env.LPF_NO_BROWSER ? null : CANDIDATES.find((p) => p && fs.existsSync(p)) || null);
 
-export async function openPage(url, { width = 1300, height = 800 } = {}) {
+// app: in a window of its own, as when the board is installed.
+export async function openPage(url, { width = 1300, height = 800, app = false } = {}) {
   const dir = tmp('lpf-chrome');
   const port = await freePort();
   const proc = spawn(chrome(), ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${dir}`,
-    `--remote-debugging-port=${port}`, `--window-size=${width},${height}`, 'about:blank'], { stdio: 'ignore' });
+    `--remote-debugging-port=${port}`, `--window-size=${width},${height}`, app ? `--app=${url}` : 'about:blank'], { stdio: 'ignore' });
   const target = await until(async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((x) => x.type === 'page'),
     { timeout: 15000, what: 'Chrome to start' });
   const ws = new WebSocket(target.webSocketDebuggerUrl);

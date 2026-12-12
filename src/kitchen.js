@@ -318,6 +318,7 @@ export class Kitchen {
     t.report = { text: a.text || '', at: now() };
     t.backFromReview = false;
     t.unreported = null;
+    t.merged = false;
     if (t.agent) t.agent.restedInReview = false;
     this.note(t, 'cook', 'done', [said, a.text].filter(Boolean).join('\n'));
     if (t.station === 'tasting') { t.movedAt = now(); this.store.save(`${id} reported again`); }
@@ -562,17 +563,25 @@ export class Kitchen {
     }
   }
 
-  // A draft PR at tasting is served as soon as the patron merges it.
+  // A draft PR at tasting is served as soon as the patron merges it. Merged
+  // before the cook came back (told to merge it, say), the cook's answer is not
+  // read yet: the ticket stays, marked merged, until the patron says Done.
   async watchMerges() {
     for (const t of this.tasks('tasting')) {
       const prs = t.prs || (t.pr ? [t.pr] : []);
-      if (!prs.length) continue;
-      let merged = true;
+      if (!prs.length || t.merged) continue;
+      const back = t.movedAt;
+      let merged = true, last = '';
       for (const pr of prs) {
-        const r = await run('gh', ['pr', 'view', pr, '--json', 'state', '-q', '.state'], { cwd: this.cfg.repo });
-        if (!(r.ok && r.out.trim() === 'MERGED')) { merged = false; break; }
+        const r = await run('gh', ['pr', 'view', pr, '--json', 'state,mergedAt', '-q', '.state + " " + (.mergedAt // "")'], { cwd: this.cfg.repo });
+        const [state, at = ''] = r.out.trim().split(' ');
+        if (!(r.ok && state === 'MERGED')) { merged = false; break; }
+        if (at > last) last = at;
       }
-      if (merged) await this.move(t, 'served', `${t.id} was merged: served`);
+      // While gh was asked, it may have gone back to cooking, or reported again.
+      if (!merged || t.station !== 'tasting' || t.movedAt !== back) continue;
+      if (last && Date.parse(last) < Date.parse(back)) { t.merged = true; this.store.save(`${t.id} was merged: its report waits for the patron`); }
+      else await this.move(t, 'served', `${t.id} was merged: served`);
     }
   }
 
