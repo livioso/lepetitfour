@@ -749,9 +749,11 @@ function timerActs(m) {
 // The line as rows: every station in line order, always, empty or not. The
 // rail is in firing order and can be dragged; the stove and tasting say how
 // many places are free.
-// The end of the line, Done, shows its newest few unless opened.
+// The end of the line, Done, shows its newest few, and ten more at a time.
 const SHOWN = 5;
+const MORE = 10;
 const opened = new Set();
+const extra = new Map(); // a group's id -> how many more than SHOWN are on show
 const GROUPS = () => K.stations;
 
 // Finishing actions: why queued tickets wait. An agent in review holds its
@@ -777,7 +779,7 @@ function listHtml(only = null) {
     if (ended) {
       const at = (t) => Date.parse(t.servedAt || t.movedAt);
       here.sort((a, b) => at(b) - at(a));
-      if (!opened.has(st.id)) here = here.slice(0, SHOWN);
+      here = here.slice(0, SHOWN + (extra.get(st.id) || 0));
     }
     const count = `${total}`;
     const rows = here.map((t) => {
@@ -789,7 +791,7 @@ function listHtml(only = null) {
     const empty = !here.length && st.id !== 'tickets' ? '<tr class="none"><td></td><td colspan="2">nothing here</td></tr>' : '';
     const add = st.id === 'tickets' && !only ? '<tr class="add"><td></td><td colspan="2"><button class="add-row" data-act="new-ticket">+ New order ticket<kbd class="k">N</kbd></button></td></tr>' : '';
     const more = ended && (!only || showOnly === 'done') && total > SHOWN
-      ? `<tr class="add"><td></td><td colspan="2"><button class="add-row" data-act="toggle-group" data-id="${st.id}">${opened.has(st.id) ? 'Show fewer' : `Show all ${total}`}</button></td></tr>` : '';
+      ? `<tr class="add"><td></td><td colspan="2">${here.length < total ? `<button class="add-row" data-act="more-group" data-id="${st.id}" data-n="${here.length - SHOWN + MORE}">Show ${Math.min(MORE, total - here.length)} more <span class="muted">· ${total - here.length} left</span></button>` : ''}${here.length > SHOWN ? `${here.length < total ? ' · ' : ''}<button class="add-row" data-act="more-group" data-id="${st.id}" data-n="0">Show fewer</button>` : ''}</td></tr>` : '';
     return `<tbody class="${st.id === 'tickets' ? 'tickets' : ''}"><tr class="group"><th colspan="3">${esc(st.name)} <span class="muted">· ${esc(st.id === 'tickets' ? waitWhy(total) : st.who)} · ${count}</span></th></tr>${rows}${empty}${add}${more}</tbody>`;
   }).join('')}</table>`;
 }
@@ -1135,7 +1137,6 @@ document.addEventListener('click', async (e) => {
       folded.set(id, new Map(all.map((x) => [x.dataset.dfile, shut])));
       return render();
     }
-    if (A === 'keys') return toggleKeys();
     if (A === 'choose') { act.disabled = true; return post('/api/crew/say', { to: act.dataset.to || 'chef', text: act.dataset.text }); }
     if (A === 'needs-filter') { needsOnly = !needsOnly; showOnly = null; return go('kitchen', route.id); }
     if (A === 'show-only') { showOnly = showOnly === act.dataset.f ? null : act.dataset.f; needsOnly = false; return go('kitchen', route.id); }
@@ -1147,6 +1148,7 @@ document.addEventListener('click', async (e) => {
     }
     if (A === 'open') return go('kitchen', id);
     if (A === 'copy-id') { await navigator.clipboard?.writeText(id).catch(() => {}); return toast(`Copied ${id}`); }
+    if (A === 'more-group') { +act.dataset.n ? extra.set(id, +act.dataset.n) : extra.delete(id); return render(); }
     if (A === 'toggle-group') { opened.has(id) ? opened.delete(id) : opened.add(id); return render(); }
     if (A === 'default-agent') {
       const f = $('#settings-form').elements, d = K.settings.agentDefaults;
