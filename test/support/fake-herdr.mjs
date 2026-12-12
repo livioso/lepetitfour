@@ -68,7 +68,7 @@ switch (cmd) {
     if (!s.agents[args[2]]) fail('agent_not_found', `agent target ${args[2]} not found`);
     // Attaches that herdr ends at once, each with its reason.
     if (s.endAttach?.length) { process.stdout.write(`herdr: server shut down: ${s.endAttach.shift()}\r\n`); save(); done(1); }
-    try { fs.rmdirSync(lock); } catch {} process.stdout.write('A test agent: there is no live terminal behind it.\r\n'); setInterval(() => {}, 1 << 30); break;
+    try { fs.rmdirSync(lock); } catch {} process.stdout.write(s.attachScreen ?? 'A test agent: there is no live terminal behind it.\r\n'); setInterval(() => {}, 1 << 30); break;
   case 'agent read': process.stdout.write(s.screen ?? `the screen of ${args[2]}\n`); done(0); break;
   default: fail('unknown', `the fake herdr does not know: ${args.join(' ')}`);
 }

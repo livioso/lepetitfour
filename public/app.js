@@ -9,6 +9,7 @@ import DOMPurify from './vendor/purify.js';
 import qrcode from './vendor/qrcode.js';
 import { TERM_THEME, tame, cellAt, mouseMods, sgrMouse, wheelSteps, wheelCodes } from './term-colors.js';
 import { speedUp } from './term-speed.js';
+import { loadEngine } from './term-engine.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 
@@ -957,7 +958,7 @@ setInterval(async () => {
 const termSlot = (who) => `<div class="term-slot" data-term="${esc(who)}"></div>`;
 const terms = new Map(); // who (ticket id or "chef") -> its live terminal
 let ghostty = null;
-const loadGhostty = () => (ghostty ||= import('/vendor/ghostty/ghostty-web.js').then(async (G) => { await G.init(); return G; }));
+const loadGhostty = () => (ghostty ||= import('/vendor/ghostty/ghostty-web.js'));
 // A board tab in the background lets its terminals go; back in front, it takes them again.
 document.addEventListener('visibilitychange', () => mountTerms());
 
@@ -1018,9 +1019,10 @@ function openTerm(who) {
     t.es.onerror = () => { t.es.close(); t.sid = null; state(false, 'detached · click to attach again'); };
   };
   el.addEventListener('mousedown', () => { if (!t.sid && t.term && !t.closed) attach(); });
-  loadGhostty().then((G) => {
+  loadGhostty().then(async (G) => {
+    const engine = await loadEngine(G);
     if (t.closed) return;
-    t.term = new G.Terminal({ fontSize: 13, fontFamily: getComputedStyle(document.body).getPropertyValue('--mono').trim() || 'monospace',
+    t.term = new G.Terminal({ ghostty: engine, fontSize: 13, fontFamily: getComputedStyle(document.body).getPropertyValue('--mono').trim() || 'monospace',
       cursorBlink: false, cursorStyle: 'bar', scrollback: 2000, theme: TERM_THEME });
     t.fit = new G.FitAddon();
     t.term.loadAddon(t.fit);
