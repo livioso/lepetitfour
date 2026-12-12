@@ -67,7 +67,7 @@ ${steps ? `\n## Steps\n\n${steps}\n` : ''}
 
 1. Write your report to \`${card}/card.md\`: short Markdown, no greeting. What you did, then what the patron needs for "${t.tasting}", with pictures from that folder as \`![what it shows](file.png)\`. Rewrite it each round.
 2. \`lpf done ${t.id} [<pr-url>…] "two or three sentences"\`.
-3. Stay. The patron may ask questions or for changes here: make exactly those, rewrite the report, and report again.
+3. Stay. The patron may ask questions or for changes here: make exactly those, rewrite the report, and run \`lpf done\` again, its summary saying what changed since your last report: the board shows it on top of the report. A merge, a note or a finding counts as a change; only a quick question does not.
 
 Stuck, or need a decision? Say so in a line or two and wait.
 `;

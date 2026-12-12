@@ -19,6 +19,7 @@ import os from 'node:os';
 import { randomBytes, createHash } from 'node:crypto';
 import { LPF, URL_BASE } from './paths.js';
 import { changes, prChanges } from './changes.js';
+import { unsent } from './term.js';
 
 // What every agent's pane gets: where the kitchen is, and lpf on its PATH, so
 // an agent can call it by name.
@@ -316,6 +317,7 @@ export class Kitchen {
     const said = t.prs?.length ? t.prs.map((u) => `PR: ${u}`).join('\n') : tree ? 'No PR: the branch is ready.' : '';
     t.report = { text: a.text || '', at: now() };
     t.backFromReview = false;
+    t.unreported = null;
     if (t.agent) t.agent.restedInReview = false;
     this.note(t, 'cook', 'done', [said, a.text].filter(Boolean).join('\n'));
     if (t.station === 'tasting') { t.movedAt = now(); this.store.save(`${id} reported again`); }
@@ -530,7 +532,7 @@ export class Kitchen {
   // In review the ticket follows its agent. Told to change something, it works
   // again: back to cooking, the same agent. It reports again, back to review; or,
   // only asked a question, it answers and rests, and after a little the ticket
-  // goes back to review by itself, its report as it was. An agent still finishing
+  // goes back to review by itself, once asked whether its report needs an update. An agent still finishing
   // its last words after reporting does not count: it must have rested in review first.
   async followAgent(t) {
     const a = t.agent;
@@ -538,10 +540,22 @@ export class Kitchen {
       if (a.status !== 'working') { a.restedInReview = true; return; }
       if (!a.restedInReview) return;
       a.restedInReview = false;
+      a.askedToReport = false;
       t.backFromReview = true;
       await this.move(t, 'stove', `${t.id} is cooking again`, { keep: true });
     } else if (t.station === 'stove' && t.backFromReview && ['idle', 'done'].includes(a.status)
       && a.idleSince && Date.now() - Date.parse(a.idleSince) > BACK_TO_REVIEW_MS) {
+      // It worked on what the patron said in its terminal and did not report: asked
+      // once, so the report does not go stale. Nothing to add, and it rests as before.
+      // Not while the patron has words there unsent: they would go out with it.
+      if (!a.askedToReport && !a.paused && !unsent(a.name)) {
+        a.askedToReport = true;
+        a.idleSince = now();
+        this.store.save(`${t.id}: asked its agent to bring the report up to date`);
+        await this.say(a, `The kitchen (not ${this.patron}): you worked on ${this.patron}'s message and have not reported. If anything came of it (a change, a merge, a note, a finding, a decision), update ${tastingDir(t.id)}/card.md and run \`lpf done ${t.id} "what changed since your last report"\`. If it was only a quick question, do nothing.`).catch(() => {});
+        return;
+      }
+      t.unreported = { at: t.movedAt };
       t.backFromReview = false;
       a.idleNoReport = false;
       await this.move(t, 'tasting', `${t.id} rests: back to review`, { keep: true });
