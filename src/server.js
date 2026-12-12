@@ -1,4 +1,5 @@
-// The HTTP side of the kitchen, on 127.0.0.1 only: the board (static files),
+// The HTTP side of the kitchen, on 127.0.0.1 only (and, when turned on, for the
+// patron's paired phone over Tailscale: phone.js): the board (static files),
 // the state as a live stream (/api/events), and the calls the board and the
 // `lpf` CLI make. Every write must carry the header `x-lpf: 1`: a browser page
 // from elsewhere cannot set it without a preflight this server never allows,
@@ -14,6 +15,7 @@ import { ROOT, PORT } from './paths.js';
 import { Schedule, describe } from './schedule.js';
 import { DB, CONFIG } from './store.js';
 import * as Term from './term.js';
+import { Phone } from './phone.js';
 
 // Which Le Petit Four this is: the board shows it, and offers a reload when the kitchen runs a newer one.
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
@@ -55,7 +57,7 @@ export async function serve() {
     schedules: sched.list.map((x) => ({ ...x, label: describe(x.when) })),
     cookbook: (({ ingredients, folder }) => ({ folder,
       ingredients: ingredients.map(({ id, name, about, tasting, body }) => ({ id, name, about, tasting, body })) }))(cookbook()),
-    settings: { ...k.settings(), db: DB, config: CONFIG, url: `http://127.0.0.1:${PORT}` },
+    settings: { ...k.settings(), db: DB, config: CONFIG, url: `http://127.0.0.1:${PORT}`, phone: phone.view() },
     kitchen: { repo: cfg.repo, folder: !!cfg.folder, name: path.basename(cfg.repo), base: cfg.base, parallel: k.cfg.parallel, capacity: { stove: k.cfg.parallel }, burners: k.burners(), grades: k.grades(), harness: k.h.name, patron: k.patron, chef: k.cfg.chef !== false, version: VERSION },
   });
 
@@ -73,6 +75,9 @@ export async function serve() {
     'POST /api/schedules/seen': (b) => sched.seen(b.id),
     'POST /api/settings': (b) => k.updateSettings(b),
     'POST /api/resume': () => k.resumeAll(),
+    'POST /api/phone': (b) => phone.set(b.on),
+    'POST /api/phone/code': () => phone.newCode(),
+    'POST /api/phone/forget': (b) => phone.forget(b.id),
   };
   const taskRoutes = {
     reply: (id, b) => k.reply(id, b.words),
@@ -81,7 +86,7 @@ export async function serve() {
     restart: (id) => k.restart(id),
   };
 
-  const server = http.createServer(async (req, res) => {
+  const handle = async (req, res) => {
     const url = new URL(req.url, 'http://x');
     try {
       if (req.method === 'GET' && url.pathname === '/api/state') return json(res, 200, snapshot());
@@ -152,7 +157,9 @@ export async function serve() {
     } catch (e) {
       json(res, e.status || 500, { error: e.message });
     }
-  });
+  };
+  const server = http.createServer(handle);
+  const phone = new Phone(handle, () => store.touch());
 
   server.on('error', (e) => {
     if (e.code !== 'EADDRINUSE') throw e;
@@ -161,7 +168,9 @@ export async function serve() {
   });
   server.listen(PORT, '127.0.0.1', () => {
     console.log(`Le Petit Four is open: http://127.0.0.1:${PORT}  (kitchen: ${cfg.repo})`);
+    phone.sync();
   });
+  setInterval(() => phone.sync(), 30_000);
 
   setInterval(() => k.watch().catch(() => {}), 4000);
   setInterval(() => k.tick(), 5000);

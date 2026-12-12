@@ -29,3 +29,5 @@ Or let your coding agent do it: *Set up Le Petit Four for me: https://livioso.gi
 `lpf` checks what it needs (Node 22.5+, git, herdr, Claude Code or opencode; `gh` for PRs) and says how to get what is missing. Then it sets up the kitchen on the repository, opens it, and opens the board. `lpf doctor` runs the checks alone.
 
 Press `?` on the board for the keys.
+
+**On your phone:** Settings → Phone opens the board over [Tailscale](https://tailscale.com), to devices of your own account that you paired with a one-time QR code. Everything else stays on `127.0.0.1`.

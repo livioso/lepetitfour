@@ -646,3 +646,28 @@ button.link:hover { text-decoration: underline; }
 /* A filter with nothing in it: where the list would be, as wide as it. */
 .empty-filter { max-width: 1100px; box-sizing: border-box; padding: 16px 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--muted); font-size: 14px; }
 .empty-filter .link { font-size: 14px; margin-left: 6px; }
+
+/* Settings → Phone: the QR code with its one-time code, and the paired devices */
+.phone-code { display: flex; flex-wrap: wrap; gap: 20px; align-items: center; }
+.phone-code .qr { width: 200px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; }
+.phone-code .qr svg { display: block; width: 100%; height: auto; }
+.phone-code > div:last-child { flex: 1; min-width: 200px; }
+.phone-code p { margin: 0 0 6px; }
+.phone-code .code { font: 600 24px var(--mono); letter-spacing: .08em; }
+.phone-device { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.phone-actions { display: flex; gap: 8px; }
+
+/* On a phone: the sidebar is a bar of icons on top, and the board has the width. */
+@media (max-width: 640px) {
+  body { flex-direction: column; }
+  .side { width: auto; flex-direction: row; align-items: center; padding: 6px 10px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .side .brand, .side kbd, .side .nav-item > span:not(.nav-icon, .badge), .side .new-order > span:not(.nav-icon), .side [data-act=keys] { display: none; }
+  .side .nav-item, .side .new-order { width: auto; margin: 0; }
+  .side-foot { margin: 0 0 0 auto; flex-direction: row; align-items: center; }
+  .page { min-height: 0; }
+  .board { padding: 2px 10px 20px; }
+  table.lines col.c-id { width: 92px; }
+  table.lines col.c-status { width: 96px; }
+  table.lines td { padding: 8px; }
+  .drawer { width: 100%; max-width: 100%; }
+}
