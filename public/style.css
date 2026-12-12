@@ -230,14 +230,23 @@ pre.screen { max-height: 280px; overflow-y: auto; }
   /* the plus drawn, not typed: a glyph never sits quite in the middle */
   font-size: 0; color: transparent; background: linear-gradient(#fff, #fff) center / 8px 2px no-repeat, linear-gradient(#fff, #fff) center / 2px 8px no-repeat, var(--copper); }
 .diff .ln:hover .cmt, .diff .cmt:focus { opacity: 1; }
-.diff .rc, .card-comments .rc { white-space: normal; font: 13px/1.45 var(--sans, inherit); }
-.rc { display: flex; gap: 8px; align-items: flex-start; margin: 4px 10px 6px 52px; padding: 7px 10px; background: var(--butter-soft); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; color: var(--ink); }
-.diff .rc { margin-left: 110px; }
-.rc .rc-text { flex: 1; } .rc .rc-text p { margin: 0; }
-.rc .icon { border: 0; background: none; cursor: pointer; color: var(--muted); }
-/* In sight from the first comment on, wherever the diff is scrolled to. */
-.review-send { position: sticky; bottom: 8px; z-index: 3; display: flex; gap: 8px; align-items: flex-end; padding: 10px; background: var(--butter-soft); border: 1px solid var(--line); border-radius: 8px; }
-.review-send textarea { flex: 1; resize: vertical; font: 13px/1.45 var(--sans, inherit); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: var(--paper); }
+.diff .ln .no { cursor: pointer; }
+.diff .ln.on { box-shadow: inset 3px 0 var(--copper); }
+/* A comment: a slip of paper under its line, edged in copper. */
+.rc { display: flex; gap: 12px; align-items: baseline; margin: 6px 10px 8px 94px; padding: 8px 12px; background: #fff; border: 1px solid var(--line); border-left: 3px solid var(--copper); border-radius: 6px; cursor: pointer; color: var(--ink); white-space: normal; font: 13px/1.45 var(--sans); }
+.rc.editing { display: none; }
+.rc .rc-text { flex: 1; min-width: 0; overflow-wrap: anywhere; } .rc .rc-text > :first-child { margin-top: 0; } .rc .rc-text > :last-child { margin-bottom: 0; }
+.rc-acts { display: flex; gap: 10px; }
+.rc-acts button { border: 0; background: none; padding: 0; cursor: pointer; font: 12px var(--sans); color: var(--muted); }
+.rc-acts button:hover { color: var(--ink); text-decoration: underline; }
+.rc-was { margin: 8px 10px 0 94px; font: 12px/1.45 var(--sans); color: var(--muted); }
+/* The foot of the report and of the changes, edge to edge: the code scrolls behind it, not around it. */
+.drawer .body:has(.review-send) { flex: 1; min-height: 0; padding-bottom: 0; }
+.drawer .body:has(.review-send) > .full, .full > .changes:has(.review-send), .full > .dish:has(.review-send) { flex: 1 0 auto; }
+.full > .dish:has(.review-send) { display: flex; flex-direction: column; }
+.review-send { position: sticky; bottom: 0; z-index: 3; display: flex; gap: 8px; align-items: flex-end; margin: auto -20px 0; padding: 10px 20px; background: var(--paper); border-top: 1px solid var(--line); }
+.review-send textarea { flex: 1; min-width: 0; resize: none; field-sizing: content; min-height: 34px; max-height: 140px; font: 13px/1.45 var(--sans); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; background: #fff; }
+.review-send .btn { height: 34px; padding: 0 14px; white-space: nowrap; }
 
 /* dialog and toast */
 dialog { border: 1px solid var(--line); border-radius: 14px; padding: 20px; width: min(520px, 92vw); background: var(--paper); box-shadow: 0 20px 60px rgba(80, 60, 30, .2); }
@@ -446,6 +455,8 @@ details.ingredient .md { padding: 6px 0 2px 16px; color: var(--ink); }
 .card-comments .quote { font-size: 12.5px; color: var(--muted); margin: 6px 0 0 2px; border-left: 3px solid var(--line); padding-left: 8px; }
 .card-comments .rc { margin: 2px 0 4px; }
 .comment-pop { position: fixed; z-index: 50; width: min(420px, 90vw); background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 10px; box-shadow: 0 12px 40px rgba(80, 60, 30, .2); display: flex; flex-direction: column; gap: 8px; }
+.comment-pop.inline { position: static; width: auto; margin: 6px 10px 8px 94px; padding: 0; border: 0; background: none; box-shadow: none; font: 13px/1.45 var(--sans); }
+.comment-pop.inline .what { display: none; } /* it sits under its line: no need to name it */
 .comment-pop[hidden], .sel-comment[hidden] { display: none; }
 .comment-pop textarea { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: #fff; resize: vertical; }
 .comment-pop .open-pic { margin-right: auto; align-self: center; }
@@ -729,7 +740,10 @@ button.link:hover { text-decoration: underline; }
   .drawer > header h2 { font-size: 18px; line-height: 1.25; }
   .drawer .body { padding: 0 14px 28px; }
   .drawer .actions .btn { flex: 1; }
-  .diff .rc { margin-left: 12px; }
+  .diff .rc, .rc-was, .comment-pop.inline { margin-left: 10px; }
+  .rc-acts button { padding: 8px 2px; margin: -8px 0; }
+  .review-send { margin: auto -14px 0; padding: 8px 14px; }
+  .review-send textarea { min-height: 40px; } .review-send .btn { height: 40px; }
   .term-screen { height: 52dvh; }
 
   /* The kitchen: a ticket's title on its own line, its number and what it does under it. */
