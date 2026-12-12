@@ -43,6 +43,8 @@ let showOnly = null; // or one count of the summary line: scheduled, working, qu
 // Mac and Windows: the same keys, each labelled as its keyboard says (⌘ or Ctrl).
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const MOD = MAC ? '⌘' : 'Ctrl ';
+// No room for the list and a ticket side by side: the pass shows one or the other (style.css, the same width).
+const onePane = matchMedia('(max-width: 900px)');
 let lastCount = null;      // what waited on the patron (asks + unread) at the last draw
 let lastBadge = null;      // the count on the app's icon, when it is installed
 let phoneCode = null;      // the one-time code on show in Settings: { code, url, until }
@@ -59,6 +61,8 @@ async function post(path, body) {
 
 function toast(text) {
   const t = $('#toast');
+  // An open dialog covers the page: the toast goes in it, to be seen.
+  (document.querySelector('dialog[open]') || document.body).append(t);
   t.textContent = text;
   t.hidden = false;
   clearTimeout(toast.timer);
@@ -105,7 +109,8 @@ addEventListener('popstate', () => {
   render();
 });
 // The pass opens straight onto the first ticket that needs the patron: by the
-// nav, by 1, on arrival. Closing it (Esc) leaves the list, as asked.
+// nav, by 1, on arrival. Closing it (Esc) leaves the list, as asked. With room for
+// one of the two only (a phone), it opens on the list.
 let openFirst = false;
 document.addEventListener('click', (e) => {
   if (e.target.closest?.('a[data-nav="kitchen"]')) { showOnly = null; if (location.hash === '#/kitchen') { e.preventDefault(); render(); } return; }
@@ -780,7 +785,7 @@ function autoOpen() {
   const ids = asks().map((a) => a.t.id);
   const fresh = needSeen ? ids.filter((id) => !needSeen.has(id)) : [];
   needSeen = new Set(ids);
-  if (route.view !== 'kitchen' || !needsOnly || route.id || !fresh.length) return;
+  if (route.view !== 'kitchen' || !needsOnly || route.id || !fresh.length || onePane.matches) return;
   route = { view: 'kitchen', id: fresh[0] };
   history.replaceState(null, '', `#/needs/${fresh[0]}`);
 }
@@ -852,18 +857,18 @@ function renderDrawer() {
   const id = DRAWER_VIEWS.includes(route.view) ? route.id : null;
   const t = id && K.state.tasks.find((x) => x.id === id);
   // At the pass the ticket is in the page, beside the list (as a timer is); in the kitchen it slides in.
-  const home = needsOnly ? $('#pass-pane') : document.body;
+  const home = needsOnly ? $('#pass-pane') : $('.page');
   if (el.parentElement !== home) { home.append(el); el.classList.toggle('docked', needsOnly); }
   $('#pass-empty').hidden = !!t;
   if (!t) { el.hidden = true; el.dataset.for = ''; mountTerms(); return; }
   if (!el.querySelector('.drawer-close')) {
-    el.innerHTML = '<button class="icon drawer-close" data-act="close-detail" title="Close (Esc)">✕</button><header></header><div class="body"></div>';
+    el.innerHTML = '<button class="icon drawer-close" data-act="close-detail" title="Close (Esc)" aria-label="Back to the list"><span class="x">✕</span><span class="back">‹ Back</span></button><header></header><div class="body"></div>';
     drawn = { head: '', body: '' };
   }
   const st = statusOf(t);
   // The tabs are part of the header: they stay in reach as the ticket scrolls.
   const { nav, body } = fullHtml(t, details.get(t.id));
-  const head = `<div style="flex:1"><h2>${esc(t.title)}</h2>
+  const head = `<div class="head-title"><h2>${esc(t.title)}</h2>
       <span class="muted small"><i class="dot ${st.dot}"></i> ${esc(st.text)} · <span class="id-plain">${esc(t.id)}</span></span></div>${headActs(t)}${nav}`;
   const bodyEl = el.querySelector('.body');
   if (el.dataset.for !== id) { drawn = { head: '', body: '' }; bodyEl.innerHTML = ''; }
@@ -887,7 +892,7 @@ function render() {
   else $('#detail').hidden = true;
   if (openFirst && route.view === 'kitchen') {
     openFirst = false;
-    const first = needsOnly && !route.id && asks()[0]?.t.id;
+    const first = needsOnly && !route.id && !onePane.matches && asks()[0]?.t.id;
     if (first) { route = { view: 'kitchen', id: first }; history.replaceState(null, '', `#/needs/${first}`); renderKitchen(); }
   }
   mountTerms();

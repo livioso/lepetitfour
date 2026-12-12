@@ -171,6 +171,7 @@ code { font: 12px var(--mono); background: var(--steel); padding: 1px 5px; borde
 .drawer > header .tabs { flex-basis: 100%; border-bottom: 0; margin: 2px 0 -1px -12px; }
 .drawer > header .tabs .tab-keys { margin-right: -36px; }
 .drawer > header h2 { font-size: 20px; }
+.drawer .head-title { flex: 1; }
 /* No padding on top: a header that sticks (a file's, in Changes) sticks right at the edge, with nothing showing above it. */
 .drawer .body { padding: 0 20px 40px; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; }
 .drawer .body > :first-child { margin-top: 16px; }
@@ -355,6 +356,7 @@ pre.screen.tall { max-height: 460px; }
 .pill.grade-simple { background: var(--steel); color: var(--muted); }
 .settings textarea[name=steps] { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; width: 100%; resize: vertical; }
 .drawer .drawer-close { position: absolute; top: 17px; right: 16px; z-index: 1; }
+.drawer-close .back { display: none; }
 .drawer > header { padding-right: 52px; }
 table.lines tr.on td { background: var(--copper-soft); }
 .feedback { display: flex; flex-direction: column; gap: 8px; }
@@ -663,17 +665,121 @@ button.link:hover { text-decoration: underline; }
 .phone-device { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .phone-actions { display: flex; gap: 8px; }
 
-/* On a phone: the sidebar is a bar of icons on top, and the board has the width. */
+/* No room for the pass's list and a ticket side by side: one or the other, the ticket
+   with a way back (app.js: onePane, the same width). With nothing waiting, "up to date"
+   shows under the list. */
+@media (max-width: 900px) {
+  #view-pass { flex-direction: column; }
+  #view-pass .list { width: auto; border-right: 0; flex: 1; }
+  #view-pass .pass-pane { display: none; }
+  #view-pass:has(#detail:not([hidden])) .list { display: none; }
+  #view-pass:has(#detail:not([hidden])) .pass-pane, #view-pass:has(.up-to-date) .pass-pane { display: flex; }
+  #view-pass:has(.up-to-date) .list { flex: none; max-height: 60%; }
+  .drawer.docked { position: relative; }
+  .docked .drawer-close { top: 8px; left: 10px; right: auto; min-height: 40px; font: 500 15px var(--sans); color: var(--copper); }
+  .docked .drawer-close .x { display: none; }
+  .docked .drawer-close .back { display: inline; }
+  /* Back and the ticket's buttons on one line, then its title, then the tabs. */
+  .drawer.docked > header { padding: 8px 16px 0; gap: 6px 8px; }
+  .docked .head-acts { order: -1; flex-basis: 100%; min-height: 40px; margin: 0; padding-left: 84px; flex-wrap: wrap; justify-content: flex-end; }
+  .docked .head-title { flex-basis: 100%; }
+  table.lines col.c-status { width: 190px; }
+}
+
+/* By touch: no keys to show, and buttons a finger can hit. */
+@media (max-width: 640px), (hover: none) and (pointer: coarse) {
+  kbd.k, .tab-keys, .composer-row > .muted { display: none; }
+  .composer-row .btn.primary { margin-left: auto; }
+  .btn, .btn.small { min-height: 40px; justify-content: center; }
+  .btn.small { padding: 3px 12px; font-size: 13px; }
+  .tabs a { padding: 11px 12px; }
+  .add-row, .linkish, #summary .filter { padding: 8px 0; }
+  .lines tr.timer .run-now:not(.quiet) { visibility: visible; }
+  .run-now { min-height: 34px; }
+  /* Under 16px, an iPhone zooms the page in when a field is tapped: whatever a field's own rule says. */
+  :is(input, select, textarea):not(.term *) { font-size: 16px !important; }
+}
+
+/* On a phone: the sidebar is a bar of five named places at the bottom, by the thumb. */
 @media (max-width: 640px) {
-  body { flex-direction: column; }
-  .side { width: auto; flex-direction: row; align-items: center; padding: 6px 10px; border-right: 0; border-bottom: 1px solid var(--line); }
-  .side .brand, .side kbd, .side .nav-item > span:not(.nav-icon, .badge), .side .new-order > span:not(.nav-icon), .side [data-act=keys] { display: none; }
-  .side .nav-item, .side .new-order { width: auto; margin: 0; }
-  .side-foot { margin: 0 0 0 auto; flex-direction: row; align-items: center; }
-  .page { min-height: 0; }
+  body { flex-direction: column; height: 100dvh; }
+  .page { min-height: 0; position: relative; }
+  .side { order: 2; width: auto; flex-direction: row; flex-wrap: wrap; gap: 0 2px; padding: 4px 6px; border-right: 0; border-top: 1px solid var(--line); }
+  .side .brand, .side [data-act=keys] { display: none; }
+  .side-foot { display: contents; }
+  .side .nav-item, .side .new-order { order: 1; position: relative; flex: 1 1 0; min-width: 0; min-height: 48px; margin: 0; padding: 5px 2px 4px; flex-direction: column; justify-content: center; gap: 2px; font-size: 11px; line-height: 1.3; white-space: nowrap; }
+  .side .new-order span:nth-child(2) { flex: none; }
+  .nav-icon { width: 22px; height: 22px; }
+  .side .badge { position: absolute; top: 2px; left: calc(50% + 5px); margin: 0; min-width: 17px; height: 17px; padding: 0 4px; font-size: 10.5px; }
+  .side .badge.soft { box-shadow: 0 0 0 1px var(--butter); }
+  /* What asks for a tap now and then has a line of its own, above the places. */
+  .side-foot > .btn { order: 0; flex: 1 0 100%; margin: 2px 0 4px; }
+  .toast, .live.off { bottom: 76px; max-width: calc(100vw - 24px); width: max-content; }
+  dialog .toast { bottom: 84px; }
+
+  /* A ticket has the whole page, from the kitchen as from the pass. */
+  .drawer, .drawer.docked { position: absolute; inset: 0; width: auto; border-left: 0; box-shadow: none; }
+  .drawer-close { min-height: 40px; }
+  .drawer .drawer-close { top: 8px; left: 8px; right: auto; font: 500 15px var(--sans); color: var(--copper); }
+  .drawer-close .x { display: none; }
+  .drawer-close .back { display: inline; }
+  .drawer > header, .drawer.docked > header { padding: 8px 14px 0; gap: 6px 8px; }
+  .drawer .head-acts { order: -1; flex-basis: 100%; min-height: 40px; margin: 0; padding-left: 76px; flex-wrap: wrap; justify-content: flex-end; }
+  .drawer .head-title { flex-basis: 100%; }
+  .drawer > header h2 { font-size: 18px; line-height: 1.25; }
+  .drawer .body { padding: 0 14px 28px; }
+  .drawer .actions .btn { flex: 1; }
+  .diff .rc { margin-left: 12px; }
+  .term-screen { height: 52dvh; }
+
+  /* The kitchen: a ticket's title on its own line, its number and what it does under it. */
+  .kitchen-head { padding: 12px 14px 8px; }
   .board { padding: 2px 10px 20px; }
-  table.lines col.c-id { width: 92px; }
-  table.lines col.c-status { width: 96px; }
-  table.lines td { padding: 8px; }
-  .drawer { width: 100%; max-width: 100%; }
+  table.lines, table.lines tbody { display: block; }
+  table.lines colgroup { display: none; }
+  table.lines tr { display: block; border-top: 1px solid var(--line); }
+  table.lines tbody:first-of-type tr:first-child { border-top: 0; }
+  table.lines tr.group th { display: block; padding: 12px 12px 6px; }
+  table.lines td { display: block; border-top: 0; padding: 6px 12px; }
+  table.lines tr.add > td:first-child, table.lines tr.none > td:first-child { display: none; }
+  table.lines tr:is([data-open], [data-schedule]) { display: grid; grid-template-columns: auto 1fr; padding: 9px 12px; gap: 3px 10px; align-items: center; }
+  table.lines tr:is([data-open], [data-schedule]) td { padding: 0; width: auto; }
+  table.lines tr:is([data-open], [data-schedule]) .title { grid-column: 1 / -1; grid-row: 1; }
+  table.lines tr.needs td:first-child { box-shadow: none; }
+  table.lines tr.needs { box-shadow: inset 3px 0 0 var(--tomato); }
+
+  /* Settings: long paths wrap, and a fact stands under its name. */
+  .pane-head { padding: 14px 16px 10px; }
+  .pane-head code, .settings code { overflow-wrap: anywhere; }
+  .settings { padding: 14px 12px 28px; }
+  .settings fieldset { min-width: 0; padding: 10px 12px 14px; }
+  .settings .facts { grid-template-columns: 1fr; gap: 2px; }
+  .settings .facts dd + dt { margin-top: 8px; }
+
+  .messages { padding: 14px; }
+  .msg { max-width: 88%; }
+  .composer { padding: 10px 14px; }
+
+  /* The new order (and a timer): the whole screen, each choice under its name, the
+     buttons always in sight at the bottom. */
+  #new-ticket { inset: 0; width: 100%; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; overflow-y: auto; }
+  #ticket-form { min-height: 100%; padding: 18px 16px 0; gap: 14px; }
+  .opt-row { flex-direction: column; gap: 6px; }
+  .opt-label { width: auto; padding: 0; }
+  .opt-row > :not(.opt-label) { width: 100%; }
+  .opt-seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .opt-seg span { width: 100%; min-height: 44px; padding: 5px 6px; justify-content: center; align-items: center; text-align: center; }
+  #grade-pick span { flex-direction: column; gap: 0; }
+  #grade-pick code { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+  .opt-chips { gap: 8px; }
+  .opt-chips span { min-height: 40px; padding: 5px 14px 5px 10px; font-size: 14px; }
+  .when-pick select, .when-pick input { min-height: 40px; }
+  .when-pick > [data-kind=days] { width: 100%; }
+  .when-pick .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .when-pick .day span { width: 100%; padding: 10px 0; text-align: center; }
+  .wiz-foot { position: sticky; bottom: 0; z-index: 2; margin: auto -16px 0; padding: 10px 16px; background: var(--paper); flex-wrap: wrap; }
+  .wiz-foot .btn { min-height: 44px; }
+  .wiz-foot .btn.primary { flex: 1; }
+  .wiz-foot .form-keys { display: none; }
+  .timer-acts { margin: 0; }
 }
