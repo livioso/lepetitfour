@@ -39,7 +39,6 @@ let route = { view: 'kitchen', id: null };
 let timerToOpen = null; // a timer to open in the form, once the board is drawn
 let needsOnly = false; // the kitchen shows only what needs the patron
 const tabOf = new Map(); // the tab each ticket is open on
-const TAB_KEY = { term: 'T', card: 'R', order: 'O', changes: 'C' }; // their keys, shown on the tabs
 let showOnly = null; // or one count of the summary line: scheduled, working, queued, done
 // Mac and Windows: the same keys, each labelled as its keyboard says (⌘ or Ctrl).
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -350,10 +349,9 @@ function updatedHtml(t) {
   if (reworking(t)) return '';
   const said = t.notes.filter((n) => n.kind === 'done');
   const words = (n) => n.text.split('\n').filter((l) => !/^(PR: |No PR: the branch is ready\.$)/.test(l)).join('\n').replace(/^No PR: the branch is ready\.\s*/, '');
-  const quiet = t.unreported ? `<p class="unreported">Worked again at ${hhmm(t.unreported.at)}, report not updated.${t.agent?.pane ? ' The answer is in the Terminal.' : ''}</p>` : '';
-  if (said.length < 2) return quiet && `<div class="updated">${quiet}</div>`;
+  if (said.length < 2) return '';
   const [last, ...before] = said.slice(1).reverse();
-  return `<div class="updated"><p><b>Updated ${hhmm(last.at)}</b>${esc(words(last))}</p>${quiet}
+  return `<div class="updated"><p><b>Updated ${hhmm(last.at)}</b>${esc(words(last))}</p>
     ${before.length ? `<details><summary>${before.length} earlier</summary>${before.map((n) => `<p><b>${hhmm(n.at)}</b>${esc(words(n))}</p>`).join('')}</details>` : ''}</div>`;
 }
 
@@ -417,7 +415,7 @@ function fullHtml(t, d) {
   const noteLi = (by, text, html = false) => `<li><div class="by">${by}</div><div class="text${html ? ' md' : ''}">${html ? text : esc(text)}</div></li>`;
   const when = (iso) => (ago(iso) === 'just now' ? 'just now' : `${ago(iso)} ago`);
   const orderHtml = `<ul class="notes">${t.body ? noteLi(`${esc(who(t.by || 'patron'))} · ordered · ${orderedLine(t)} · ${when(t.createdAt)}`, md(linkNamed(t.body)), true) : ''}${t.notes.map((n) => noteLi(`${esc(who(n.by))} · ${esc(n.kind)} · ${when(n.at)}`, n.text)).join('')}</ul>${factsHtml(t, true)}`;
-  const nav = (tabs, tab) => `<nav class="tabs">${tabs.map(([k, label]) => `<a class="${k === tab ? 'on' : ''}" href="#/${needsOnly ? 'needs' : 'kitchen'}/${t.id}/${k}" data-tab="${k}" data-id="${t.id}"><span class="lbl" data-label="${label}">${label}</span>${TAB_KEY[k] ? `<kbd class="k">${TAB_KEY[k]}</kbd>` : ''}</a>`).join('')}<span class="tab-keys"><kbd class="k">[</kbd><kbd class="k">]</kbd></span></nav>`;
+  const nav = (tabs, tab) => `<nav class="tabs">${tabs.map(([k, label]) => `<a class="${k === tab ? 'on' : ''}" href="#/${needsOnly ? 'needs' : 'kitchen'}/${t.id}/${k}" data-tab="${k}" data-id="${t.id}"><span class="lbl" data-label="${label}">${label}</span></a>`).join('')}</nav>`;
   const pick = (tabs, first = tabs[0][0]) => { const tab = tabOf.get(t.id); return tabs.some(([k]) => k === tab) ? tab : first; };
   const nFiles = (d?.diffstat || '').split('\n').length - 1;
   // Changes only when there are some: a research ticket, or one not yet committed, has none to show.
@@ -779,7 +777,7 @@ const GROUPS = () => K.stations;
 // place, so a pass full of reviews stops new starts; the line says so.
 function waitWhy(queued) {
   const { parallel, burners } = K.kitchen;
-  if (!queued || burners < parallel) return `${Math.max(parallel - burners, 0)} of ${parallel} agent${parallel === 1 ? '' : 's'} free`;
+  if (!queued || burners < parallel) return '';
   const review = K.state.tasks.filter((t) => t.station === 'tasting' && t.agent).length;
   const all = parallel === 1 ? 'the one agent' : `all ${parallel} agents`;
   if (!review) return `${all} at work`;
@@ -811,7 +809,7 @@ function listHtml(only = null) {
     const add = st.id === 'tickets' && !only ? '<tr class="add"><td></td><td colspan="2"><button class="add-row" data-act="new-ticket">+ New order ticket<kbd class="k">N</kbd></button></td></tr>' : '';
     const more = ended && (!only || showOnly === 'done') && total > SHOWN
       ? `<tr class="add"><td></td><td colspan="2">${here.length < total ? `<button class="add-row" data-act="more-group" data-id="${st.id}" data-n="${here.length - SHOWN + MORE}">Show ${Math.min(MORE, total - here.length)} more <span class="muted">· ${total - here.length} left</span></button>` : ''}${here.length > SHOWN ? `${here.length < total ? ' · ' : ''}<button class="add-row" data-act="more-group" data-id="${st.id}" data-n="0">Show fewer</button>` : ''}</td></tr>` : '';
-    return `<tbody class="${st.id === 'tickets' ? 'tickets' : ''}"><tr class="group"><th colspan="3">${esc(st.name)} <span class="muted">· ${esc(st.id === 'tickets' ? waitWhy(total) : st.who)} · ${count}</span></th></tr>${rows}${empty}${add}${more}</tbody>`;
+    return `<tbody class="${st.id === 'tickets' ? 'tickets' : ''}"><tr class="group"><th colspan="3">${esc(st.name)} <span class="muted">${[st.id === 'tickets' ? waitWhy(total) : st.who, count].filter(Boolean).map((x) => ` · ${esc(x)}`).join('')}</span></th></tr>${rows}${empty}${add}${more}</tbody>`;
   }).join('')}</table>`;
 }
 

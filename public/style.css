@@ -169,7 +169,6 @@ code { font: 12px var(--mono); background: var(--steel); padding: 1px 5px; borde
   box-shadow: -10px 0 30px rgba(80, 60, 30, .12); z-index: 20; display: flex; flex-direction: column; }
 .drawer > header { padding: 16px 20px 0; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
 .drawer > header .tabs { flex-basis: 100%; border-bottom: 0; margin: 2px 0 -1px -12px; }
-.drawer > header .tabs .tab-keys { margin-right: -36px; }
 .drawer > header h2 { font-size: 20px; }
 .drawer .head-title { flex: 1; }
 /* No padding on top: a header that sticks (a file's, in Changes) sticks right at the edge, with nothing showing above it. */
@@ -579,8 +578,6 @@ kbd { font: 11px/1 var(--mono, monospace); min-width: 18px; text-align: center; 
 /* key labels where you look: quiet, on the thing they press */
 kbd.k { font-size: 10px; padding: 2px 4px; min-width: 0; margin-left: 7px; border-bottom-width: 1px; color: var(--muted); background: transparent; opacity: .75; vertical-align: 1px; }
 .btn.primary kbd.k { color: inherit; border-color: currentColor; opacity: .6; }
-.tabs .tab-keys { margin-left: auto; align-self: center; }
-.tabs .tab-keys kbd.k { margin-left: 3px; }
 .form-keys { margin-right: auto; align-self: center; }
 .form-keys kbd.k { margin-left: 0; }
 /* the chef asks with its answers */
@@ -691,7 +688,7 @@ button.link:hover { text-decoration: underline; }
 
 /* By touch: no keys to show, and buttons a finger can hit. */
 @media (max-width: 640px), (hover: none) and (pointer: coarse) {
-  kbd.k, .tab-keys, .composer-row > .muted { display: none; }
+  kbd.k, .composer-row > .muted { display: none; }
   .composer-row .btn.primary { margin-left: auto; }
   .btn, .btn.small { min-height: 40px; justify-content: center; }
   .btn.small { padding: 3px 12px; font-size: 13px; }
