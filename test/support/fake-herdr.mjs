@@ -54,10 +54,21 @@ switch (cmd) {
   case 'agent list':
     ok({ agents: Object.entries(s.agents).map(([name, status]) => ({ name, agent_status: status, pane_id: `p-${name}` })) });
     break;
-  case 'agent start': s.agents[args[2]] = s.startStatus || 'idle'; ok(); break;
+  case 'agent start':
+    // A start that takes a while (ms): until then, herdr does not know the name.
+    if (s.startAfter) {
+      try { fs.rmdirSync(lock); } catch {}
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s.startAfter);
+      s = { ...s, ...JSON.parse(fs.readFileSync(STATE, 'utf8')) };
+    }
+    s.agents[args[2]] = s.startStatus || 'idle'; ok(); break;
   case 'agent prompt': case 'agent send-keys': ok(); break;
   // A test agent has no screen to attach to: say so, and stay open as attach does.
-  case 'agent attach': try { fs.rmdirSync(lock); } catch {} process.stdout.write('A test agent: there is no live terminal behind it.\r\n'); setInterval(() => {}, 1 << 30); break;
+  case 'agent attach':
+    if (!s.agents[args[2]]) fail('agent_not_found', `agent target ${args[2]} not found`);
+    // Attaches that herdr ends at once, each with its reason.
+    if (s.endAttach?.length) { process.stdout.write(`herdr: server shut down: ${s.endAttach.shift()}\r\n`); save(); done(1); }
+    try { fs.rmdirSync(lock); } catch {} process.stdout.write('A test agent: there is no live terminal behind it.\r\n'); setInterval(() => {}, 1 << 30); break;
   case 'agent read': process.stdout.write(s.screen ?? `the screen of ${args[2]}\n`); done(0); break;
   default: fail('unknown', `the fake herdr does not know: ${args.join(' ')}`);
 }

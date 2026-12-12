@@ -101,15 +101,22 @@ export async function serve() {
       }
       let m;
       // A live terminal: attached to a ticket's agent, or the chef. Never any other pane.
-      const agentOf = (who) => (who === 'chef' ? k.s.crew?.chef?.name : k.store.task(who)?.agent?.name);
+      const holderOf = (who) => (who === 'chef' ? k.s.crew?.chef : k.store.task(who)?.agent);
+      const agentOf = (who) => holderOf(who)?.name;
       if (req.method === 'GET' && (m = url.pathname.match(/^\/api\/term\/([\w-]+)$/))) {
         const agent = agentOf(m[1]);
         if (!agent) return json(res, 404, { error: 'no agent there' });
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
         const size = { cols: Number(url.searchParams.get('cols')) || 100, rows: Number(url.searchParams.get('rows')) || 30 };
+        // Closed while it waits (another ticket opened): nothing to attach for.
+        let gone = false;
+        res.on('close', () => { gone = true; });
+        await Term.named(agent, () => !gone && agentOf(m[1]) === agent && holderOf(m[1]).status === 'starting');
+        if (gone) return;
         const detach = await Term.attach(agent, size, (e) => res.write(`data: ${JSON.stringify(e)}\n\n`))
           .catch((e) => { res.end(`data: ${JSON.stringify({ exit: -1, error: e.message })}\n\n`); return () => {}; });
-        req.on('close', detach);
+        if (gone) return detach();
+        res.on('close', detach);
         return;
       }
       if (req.method === 'POST' && (m = url.pathname.match(/^\/api\/term\/([\w-]+)\/([\w-]+)$/))) {

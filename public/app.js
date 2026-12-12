@@ -995,6 +995,8 @@ function openTerm(who) {
   const post = (body) => { if (t.sid) t.queue = t.queue.then(() => fetch(`/api/term/${encodeURIComponent(who)}/${t.sid}`,
     { method: 'POST', headers: { 'content-type': 'application/json', 'x-lpf': '1' }, body: JSON.stringify(body) }).catch(() => {})); };
   const state = (live, hint) => { el.classList.toggle('gone', !live); t.hint.textContent = hint; };
+  // A reset alone leaves the old screen's rows drawn: erase them too.
+  const wipe = () => { t.term.reset(); t.term.write('\x1b[2J\x1b[H'); };
   const attach = () => {
     t.es?.close();
     t.term.reset();
@@ -1004,7 +1006,13 @@ function openTerm(who) {
       const m = JSON.parse(e.data);
       if (m.id) { t.sid = m.id; state(true, 'attached'); post({ cols: t.term.cols, rows: t.term.rows }); }
       if (m.data) t.term.write(tame(t, m.data));
-      if ('exit' in m) { t.es.close(); t.sid = null; state(false, m.error || 'detached · click to attach again'); }
+      if (m.again) wipe();
+      if ('exit' in m) {
+        t.es.close(); t.sid = null;
+        // herdr's own words for it ("server shut down") alarm for nothing: say what it is.
+        if (m.reason) { wipe(); t.term.write(m.taken ? 'This terminal is open in another window.\r\nClick to take it back.' : `herdr ended this connection: ${m.reason}.\r\nClick to attach again.`); }
+        state(false, m.error || (m.taken ? 'open in another window · click to take it back' : 'detached · click to attach again'));
+      }
     };
     t.es.onerror = () => { t.es.close(); t.sid = null; state(false, 'detached · click to attach again'); };
   };
