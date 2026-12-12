@@ -4,7 +4,7 @@
 // board's tests skip.
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
-import { tmp, freePort, until, sleep } from './kitchen.mjs';
+import { tmp, freePort, until, sleep, remove } from './kitchen.mjs';
 
 const CANDIDATES = [process.env.CHROME, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   '/Applications/Chromium.app/Contents/MacOS/Chromium', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
@@ -17,7 +17,7 @@ export async function openPage(url, { width = 1300, height = 800, app = false } 
   const proc = spawn(chrome(), ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${dir}`,
     `--remote-debugging-port=${port}`, `--window-size=${width},${height}`, app ? `--app=${url}` : 'about:blank'], { stdio: 'ignore' });
   const target = await until(async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((x) => x.type === 'page'),
-    { timeout: 15000, what: 'Chrome to start' });
+    { what: 'Chrome to start' }).catch((e) => { proc.kill('SIGKILL'); throw e; });
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((r, j) => { ws.addEventListener('open', r); ws.addEventListener('error', j); });
   let n = 0;
@@ -73,7 +73,7 @@ export async function openPage(url, { width = 1300, height = 800, app = false } 
       await new Promise((r) => (proc.exitCode !== null || proc.signalCode !== null ? r() : proc.once('exit', r)));
       clearTimeout(force);
       await sleep(50);
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      await remove(dir);
     },
   };
   await page.goto(url);

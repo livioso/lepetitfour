@@ -23,7 +23,9 @@ describe('zooming', { skip, concurrency: false }, () => {
 
   test('installed: no pinch, no ⌘+ or ⌘-; ⌘0 and scrolling stay', async () => {
     await as('standalone');
-    assert.equal(await pinch(), 1);
+    // A trackpad's pinch comes as a wheel with Ctrl. Chrome makes one up that way on a Mac only.
+    if (process.platform === 'darwin') assert.equal(await pinch(), 1);
+    assert.equal(await stopped(`new WheelEvent('wheel', { deltaY: 20, ctrlKey: true, bubbles: true, cancelable: true })`), true, 'a pinch');
     for (const c of ['+', '=', '-']) assert.equal(await stopped(key(c)), true, c);
     assert.equal(await stopped(gesture), true, "Safari's pinch");
     assert.equal(await stopped(key('0')), false, '0');

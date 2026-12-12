@@ -329,6 +329,8 @@ describe('the board', { skip, concurrency: false }, () => {
   });
 
   test('no errors along the way', () => {
-    assert.deepEqual(p.errors, []);
+    // A key or a size sent to a terminal that just closed finds it gone: the board lets that go.
+    const late = /status of 404 .*\/api\/term\/[\w-]+\/[\w-]+$/;
+    assert.deepEqual(p.errors.filter((e) => !late.test(e.trim())), []);
   });
 });

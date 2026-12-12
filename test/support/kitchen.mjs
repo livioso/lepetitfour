@@ -39,6 +39,14 @@ export function fakeBin(dir) {
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Removes a temp folder something may still be writing to; never throws. Not
+// rmSync's own retries: on Node 22 they block every other test, for up to 46 s.
+export async function remove(dir) {
+  for (let i = 0; i < 30; i++) {
+    try { return await fs.promises.rm(dir, { recursive: true, force: true }); } catch { await sleep(100); }
+  }
+}
+
 // Waits until fn() is truthy (it may be async), or fails after the timeout.
 export async function until(fn, { timeout = 30000, every = 50, what = 'the condition' } = {}) {
   const end = Date.now() + timeout;
@@ -117,10 +125,7 @@ export async function startKitchen({ config = {}, herdr = {}, gh = {}, env: extr
       if (proc.exitCode === null) { proc.kill(); await new Promise((r) => proc.once('exit', r)); }
       // What it started (git, herdr calls) may still be writing for a while: retry,
       // and a temp folder left behind is not a failed test.
-      // Not rmSync's own retries: on Node 22 they block every other test here, for up to 46 s.
-      for (let i = 0; i < 30; i++) {
-        try { await fs.promises.rm(dir, { recursive: true, force: true }); break; } catch { await sleep(100); }
-      }
+      await remove(dir);
     },
   };
   // Not open in time: stop the server too, or the test run waits on it forever.
