@@ -62,8 +62,11 @@ export async function openPage(url, { width = 1300, height = 800 } = {}) {
     },
     async close() {
       try { ws.close(); } catch {}
+      // A page in an endless loop keeps Chrome from quitting: then it is made to.
+      const force = setTimeout(() => proc.kill('SIGKILL'), 3000);
       proc.kill();
-      await new Promise((r) => (proc.exitCode !== null ? r() : proc.once('exit', r)));
+      await new Promise((r) => (proc.exitCode !== null || proc.signalCode !== null ? r() : proc.once('exit', r)));
+      clearTimeout(force);
       await sleep(50);
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     },

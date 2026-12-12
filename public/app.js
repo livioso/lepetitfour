@@ -9,6 +9,7 @@ import DOMPurify from './vendor/purify.js';
 import qrcode from './vendor/qrcode.js';
 import { TERM_THEME, tame, cellAt, mouseMods, sgrMouse, wheelSteps, wheelCodes } from './term-colors.js';
 import { speedUp } from './term-speed.js';
+import { loadEngine } from './term-engine.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 
@@ -957,7 +958,7 @@ setInterval(async () => {
 const termSlot = (who) => `<div class="term-slot" data-term="${esc(who)}"></div>`;
 const terms = new Map(); // who (ticket id or "chef") -> its live terminal
 let ghostty = null;
-const loadGhostty = () => (ghostty ||= import('/vendor/ghostty/ghostty-web.js').then(async (G) => { await G.init(); return G; }));
+const loadGhostty = () => (ghostty ||= import('/vendor/ghostty/ghostty-web.js'));
 // A board tab in the background lets its terminals go; back in front, it takes them again.
 document.addEventListener('visibilitychange', () => mountTerms());
 
@@ -983,7 +984,7 @@ function openTerm(who) {
   const el = document.createElement('div');
   el.className = 'term';
   el.innerHTML = '<div class="term-bar"><span class="dot"></span><span class="term-title">Terminal</span><span class="term-hint"></span><button class="term-big" title="Full screen">⤢</button></div><div class="term-screen"></div>';
-  const t = { who, el, box: el.querySelector('.term-screen'), hint: el.querySelector('.term-hint'), term: null, fit: null, sid: null, focused: false, queue: Promise.resolve() };
+  const t = { who, el, box: el.querySelector('.term-screen'), hint: el.querySelector('.term-hint'), term: null, fit: null, sid: null, focused: false, queue: Promise.resolve(), over: new AbortController() };
   el.addEventListener('focusin', () => { t.focused = true; el.classList.add('on'); });
   el.addEventListener('focusout', () => { t.focused = false; el.classList.remove('on'); });
   el.querySelector('.term-big').addEventListener('click', (e) => {
@@ -1000,7 +1001,8 @@ function openTerm(who) {
   const wipe = () => { t.term.reset(); t.term.write('\x1b[2J\x1b[H'); };
   const attach = () => {
     t.es?.close();
-    t.term.reset();
+    if (t.used) t.term.reset(); // a new terminal is empty already
+    t.used = true;
     state(true, 'attaching…');
     t.es = new EventSource(`/api/term/${encodeURIComponent(who)}?cols=${t.term.cols}&rows=${t.term.rows}`);
     t.es.onmessage = (e) => {
@@ -1018,9 +1020,10 @@ function openTerm(who) {
     t.es.onerror = () => { t.es.close(); t.sid = null; state(false, 'detached · click to attach again'); };
   };
   el.addEventListener('mousedown', () => { if (!t.sid && t.term && !t.closed) attach(); });
-  loadGhostty().then((G) => {
+  loadGhostty().then(async (G) => {
+    const engine = await loadEngine(G);
     if (t.closed) return;
-    t.term = new G.Terminal({ fontSize: 13, fontFamily: getComputedStyle(document.body).getPropertyValue('--mono').trim() || 'monospace',
+    t.term = new G.Terminal({ ghostty: engine, fontSize: 13, fontFamily: getComputedStyle(document.body).getPropertyValue('--mono').trim() || 'monospace',
       cursorBlink: false, cursorStyle: 'bar', scrollback: 2000, theme: TERM_THEME });
     t.fit = new G.FitAddon();
     t.term.loadAddon(t.fit);
@@ -1067,17 +1070,22 @@ function openTerm(who) {
       if (!c || c.join() === last) return;
       last = c.join();
       sgr(32 + held + mods(e), c);
-    });
+    }, { signal: t.over.signal });
     window.addEventListener('mouseup', (e) => {
       if (held < 0 || t.closed) return;
       const c = cell(e) || last.split(',').map(Number);
       sgr(held + mods(e), c, true);
       held = -1;
-    });
+    }, { signal: t.over.signal });
     t.term.onResize(({ cols, rows }) => post({ cols, rows }));
     attach();
   }).catch((e) => { t.box.textContent = `The terminal could not load: ${e.message}`; });
-  t.close = () => { t.closed = true; t.es?.close(); t.fit?.dispose(); t.term?.dispose(); };
+  t.close = () => {
+    t.closed = true; t.es?.close(); t.fit?.dispose(); t.term?.dispose();
+    // What still listens on the page would keep the closed terminal in memory: ours, and one the library leaves behind.
+    t.over.abort();
+    if (t.term) document.removeEventListener('mouseup', t.term.handleMouseUp);
+  };
   terms.set(who, t);
   return t;
 }
