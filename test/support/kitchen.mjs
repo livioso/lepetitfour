@@ -117,7 +117,10 @@ export async function startKitchen({ config = {}, herdr = {}, gh = {}, env: extr
       if (proc.exitCode === null) { proc.kill(); await new Promise((r) => proc.once('exit', r)); }
       // What it started (git, herdr calls) may still be writing for a while: retry,
       // and a temp folder left behind is not a failed test.
-      try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 }); } catch {}
+      // Not rmSync's own retries: on Node 22 they block every other test here, for up to 46 s.
+      for (let i = 0; i < 30; i++) {
+        try { await fs.promises.rm(dir, { recursive: true, force: true }); break; } catch { await sleep(100); }
+      }
     },
   };
   // Not open in time: stop the server too, or the test run waits on it forever.
