@@ -40,6 +40,24 @@ describe('served on merge', { concurrency: true }, () => {
     assert.deepEqual(t.prs, [PR]);
   }));
 
+  test('merged before the cook came back: its report waits to be read', () => kitchen({}, async (k) => {
+    k.setPr(PR, `MERGED ${new Date(Date.now() - 60000).toISOString()}`);
+    const id = await tasting(k, [PR]);
+    const t = await ticketAt(k, id, 'tasting', (x) => x.merged);
+    assert.ok(t.agent, 'its agent is still there');
+    await sleep(700);
+    assert.equal((await k.task(id)).station, 'tasting');
+    await k.post(`/api/tasks/${id}/served`);
+    await ticketAt(k, id, 'served');
+  }));
+
+  test('merged after the report, by the patron: served', () => kitchen({}, async (k) => {
+    k.setPr(PR, 'OPEN');
+    const id = await tasting(k, [PR]);
+    k.setPr(PR, `MERGED ${new Date(Date.now() + 1000).toISOString()}`);
+    await ticketAt(k, id, 'served');
+  }));
+
   test('a closed PR is not merged: the ticket waits for the patron', () => kitchen({}, async (k) => {
     k.setPr(PR, 'CLOSED');
     const id = await tasting(k, [PR]);

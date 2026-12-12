@@ -75,8 +75,19 @@ function fitKeyboard() {
 vv?.addEventListener('resize', fitKeyboard);
 vv?.addEventListener('scroll', fitKeyboard);
 
+// Installed on a computer, the board is an app: it does not zoom. A pinch comes as
+// a wheel with Ctrl (Chrome) or as a gesture (Safari); then there are ⌘+ and ⌘-
+// (Ctrl elsewhere). ⌘0 stays, to come back from a zoom kept from before. In a
+// browser's tab, and on a phone, zooming is the browser's own.
+const isApp = () => matchMedia('(display-mode: standalone) and (pointer: fine)').matches;
+const noZoom = (e) => { if (isApp()) e.preventDefault(); };
+addEventListener('wheel', (e) => { if (e.ctrlKey) noZoom(e); }, { capture: true, passive: false });
+for (const g of ['gesturestart', 'gesturechange']) addEventListener(g, noZoom, { capture: true, passive: false });
+addEventListener('keydown', (e) => { if ((MAC ? e.metaKey : e.ctrlKey) && !e.altKey && ['+', '=', '-', '_'].includes(e.key)) noZoom(e); }, true);
+
 async function post(path, body) {
-  const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-lpf': '1' }, body: JSON.stringify(body || {}) });
+  const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-lpf': '1' }, body: JSON.stringify(body || {}) })
+    .catch((e) => { toast('The kitchen does not answer: nothing was sent. Try again in a moment.'); throw e; });
   const out = await res.json().catch(() => ({}));
   if (!res.ok) { toast(out.error || `Something went wrong (${res.status})`); throw new Error(out.error); }
   return out;
@@ -339,7 +350,7 @@ function updatedHtml(t) {
   if (reworking(t)) return '';
   const said = t.notes.filter((n) => n.kind === 'done');
   const words = (n) => n.text.split('\n').filter((l) => !/^(PR: |No PR: the branch is ready\.$)/.test(l)).join('\n').replace(/^No PR: the branch is ready\.\s*/, '');
-  const quiet = t.unreported ? `<p class="unreported">Worked again at ${hhmm(t.unreported.at)}, report not updated. The answer is in the Terminal.</p>` : '';
+  const quiet = t.unreported ? `<p class="unreported">Worked again at ${hhmm(t.unreported.at)}, report not updated.${t.agent?.pane ? ' The answer is in the Terminal.' : ''}</p>` : '';
   if (said.length < 2) return quiet && `<div class="updated">${quiet}</div>`;
   const [last, ...before] = said.slice(1).reverse();
   return `<div class="updated"><p><b>Updated ${hhmm(last.at)}</b>${esc(words(last))}</p>${quiet}
@@ -399,7 +410,7 @@ function changesHtml(t, d) {
 function fullHtml(t, d) {
   const acts = [];
   const prs = prsOf(t);
-  for (const u of prs) acts.push(`<a class="btn good" href="${esc(u)}" target="_blank" rel="noopener">${prs.length > 1 ? `Review ${esc(repoOf(u))}` : 'Review the draft PR'}</a>`);
+  for (const u of prs) acts.push(`<a class="btn${t.merged ? '' : ' good'}" href="${esc(u)}" target="_blank" rel="noopener">${prs.length > 1 ? `${t.merged ? 'Merged:' : 'Review'} ${esc(repoOf(u))}` : t.merged ? 'The merged PR' : 'Review the draft PR'}</a>`);
   const fb = FEEDBACK[t.station];
   // The order and its notes, one list: the order first, as the patron wrote it,
   // then every note after it; what came of it (branch, PR, follow-ups) below.
@@ -603,6 +614,9 @@ const UP_TO_DATE = `<div class="up-to-date">
 const STAFF = [['chef', 'Chef de cuisine']];
 
 function renderSettings() {
+  // Drawn again whenever the kitchen changes: what is changed here and not saved yet stays.
+  const was = (el) => (el.options ? [...el.options].find((o) => o.defaultSelected)?.value : el.defaultValue);
+  const changed = [...($('#settings-form')?.elements || [])].filter((el) => el.name && el.value !== was(el)).map((el) => [el.name, el.value]);
   const pane = $('#settings-pane');
   // Not under the patron's typing: the form is drawn again only when they are not in it.
   if (pane.contains(document.activeElement) && document.activeElement.matches('input, select, textarea')) return;
@@ -652,6 +666,7 @@ function renderSettings() {
       </fieldset>
       <div class="actions"><button class="btn primary" type="submit">Save</button></div>
     </form>`;
+  for (const [name, value] of changed) $('#settings-form').elements[name].value = value;
 }
 
 document.addEventListener('submit', async (e) => {
@@ -666,6 +681,7 @@ document.addEventListener('submit', async (e) => {
     models: Object.fromEntries(STAFF.map(([id]) => [id, v(`model-${id}`)])),
   });
   document.activeElement?.blur();
+  $('#settings-form')?.reset(); // what was typed is saved: nothing to keep over the kitchen's own values
   toast('Settings saved.');
 });
 
@@ -864,7 +880,7 @@ function renderKitchen() {
   const first = !K.state.tasks.length && !needsOnly && !showOnly
     ? `<div class="first-order"><h2>The kitchen is open. What should it cook first?</h2>
       <p>Write an order in a sentence or two. An agent takes it and brings it back for your review.</p>
-      <p><button class="btn primary" data-act="new-ticket">Write the first order<kbd class="k">N</kbd></button>${K.kitchen.chef ? ' <a class="btn" href="#/chef">Or ask the chef</a>' : ''}</p></div>` : '';
+      <p><button class="btn primary" data-act="new-ticket">Write the first order<kbd class="k">N</kbd></button>${K.kitchen.chef ? ' <a class="btn" href="#/crew">Or ask the chef</a>' : ''}</p></div>` : '';
   // A filter with nothing in it: said plainly, where the list would be, and the way back.
   const NONE = { needs: 'Nothing needs you right now.', working: 'No agent is working right now.', queued: 'Nothing is queued.', done: 'Nothing is done yet.' };
   if (!dragging) $('#board').innerHTML = none
@@ -1113,7 +1129,11 @@ async function send() {
   if (!text && !pending.length) return;
   const files = pending;
   $('#msg').value = ''; pending = []; renderAttachments();
-  await post('/api/crew/say', { to: route.id || 'chef', text: text || '(see the attached files)', files });
+  try { await post('/api/crew/say', { to: route.id || 'chef', text: text || '(see the attached files)', files }); } catch {
+    // Not sent (post says why): back in the field, before what was typed since.
+    $('#msg').value = [text, $('#msg').value].filter(Boolean).join('\n');
+    pending = [...files, ...pending]; renderAttachments();
+  }
 }
 
 // --- events -----------------------------------------------------------------------------------
@@ -1141,11 +1161,7 @@ document.addEventListener('click', async (e) => {
     if (A === 'needs-filter') { needsOnly = !needsOnly; showOnly = null; return go('kitchen', route.id); }
     if (A === 'show-only') { showOnly = showOnly === act.dataset.f ? null : act.dataset.f; needsOnly = false; return go('kitchen', route.id); }
     if (A === 'all-tickets') { needsOnly = false; return go('kitchen'); }
-    if (A === 'follow-up') {
-      const list = comments(id);
-      followFrom = list.length ? id : null;
-      return openTicket(`#${id}: ${list.length ? `\n\n${reviewText(list, '', id)}` : ''}`);
-    }
+    if (A === 'follow-up') return followUp(id);
     if (A === 'open') return go('kitchen', id);
     if (A === 'copy-id') { await navigator.clipboard?.writeText(id).catch(() => {}); return toast(`Copied ${id}`); }
     if (A === 'more-group') { +act.dataset.n ? extra.set(id, +act.dataset.n) : extra.delete(id); return render(); }
@@ -1244,7 +1260,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'f' || e.key === 'F') {
     const id = (route.view === 'kitchen' && hoverId) || route.id;
     const t = id && K.state.tasks.find((x) => x.id === id);
-    if (t && t.station !== 'tickets') { e.preventDefault(); e.stopImmediatePropagation(); document.querySelector(`[data-act=follow-up][data-id="${t.id}"]`)?.click() ?? openTicket(`#${t.id}: `); }
+    if (t && t.station !== 'tickets') { e.preventDefault(); e.stopImmediatePropagation(); followUp(t.id); }
   }
 }, true);
 
@@ -1473,7 +1489,7 @@ document.addEventListener('click', (e) => {
   const d = e.target;
   if (!(d instanceof HTMLDialogElement) || !d.open || downOn !== d) return;
   const r = d.getBoundingClientRect();
-  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close('cancel');
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) { if (d.id !== 'new-ticket' || !keepsForm()) d.close('cancel'); }
 });
 
 // A picture in a report opens large, over everything; a click or Esc closes it.
@@ -1516,7 +1532,25 @@ function syncWiz() {
   wiz.elements.body.placeholder = tell ? 'What to tell the chef: Remind me to …, or a job for the chef.' : "What should be cooked? Roughly where, and how we'll know it's done.";
 }
 wiz.addEventListener('change', (e) => { if (e.target.matches('[name=kind], [name=what]')) syncWiz(); });
+// A follow-up takes the review comments along; queued, they are gone from the order.
+function followUp(id) {
+  keepPop(); // a comment still being written goes along
+  const list = comments(id);
+  openTicket(`#${id}: ${list.length ? `\n\n${reviewText(list, '', id)}` : ''}`);
+  if (list.length) followFrom = id;
+}
+// What the form held when it opened. Esc or a click beside it does not throw
+// away what was written since: Cancel does.
+let asOpened = '';
+const inForm = () => JSON.stringify(isTimer() ? [...new FormData(wiz)] : wiz.elements.body.value);
+function keepsForm() {
+  if (inForm() === asOpened) return false;
+  toast('Not sent yet. Cancel throws it away.');
+  return true;
+}
+$('#new-ticket').addEventListener('cancel', (e) => { if (e.target === e.currentTarget && keepsForm()) e.preventDefault(); });
 function openTicket(prefill = '', mode = 'ticket') {
+  followFrom = null;
   wiz.reset();
   wiz.dataset.mode = mode;
   wiz.dataset.id = '';
@@ -1537,6 +1571,7 @@ function openTicket(prefill = '', mode = 'ticket') {
   growText(ta);
   ta.focus();
   showMentions(ta);
+  asOpened = inForm();
 }
 // A timer in the form: a new one, or one to change (and run, or delete: no pausing).
 function openTimer(id) {
@@ -1565,6 +1600,7 @@ function openTimer(id) {
   if (x.missed) m.innerHTML = `${esc(missedLine(x)).replace(/^m/, 'M')}: the kitchen was closed. <button type="button" class="btn small" data-act="seen-schedule" data-id="${x.id}">Got it</button>`;
   syncWiz();
   growText(f.body);
+  asOpened = inForm();
 }
 // A timer's name: the first line of what it says, plainly (a name changed only when the text is).
 const titleOf = (text) => (text.split('\n').find((l) => l.trim()) || '').replace(/^[#>*\-\s]+/, '').replace(/[*_`]/g, '').trim().slice(0, 80);
@@ -1591,13 +1627,18 @@ wiz.addEventListener('keydown', (e) => {
 });
 wiz.addEventListener('submit', async (e) => {
   if (e.submitter?.value !== 'ok') return;
-  if (!wizReady()) return e.preventDefault();
-  if (isTimer()) { e.preventDefault(); return saveTimer().catch(() => {}); } // stays open on a refusal (post says why)
-  const f = new FormData(e.target);
-  const t = await post('/api/tickets', { body: f.get('body'), grade: f.get('grade'), ingredients: f.getAll('ingredient') });
-  toast(`${t.id} is queued`);
-  if (followFrom) { localStorage.removeItem(`lpf-review-${followFrom}`); followFrom = null; render(); }
-  e.target.reset();
+  e.preventDefault(); // closed once the kitchen has it: on a refusal it stays open (post says why)
+  if (!wizReady() || wiz.dataset.sending) return;
+  wiz.dataset.sending = '1'; // once, however often it is pressed
+  try {
+    if (isTimer()) return await saveTimer();
+    const f = new FormData(wiz);
+    const t = await post('/api/tickets', { body: f.get('body'), grade: f.get('grade'), ingredients: f.getAll('ingredient') });
+    if (followFrom) { localStorage.removeItem(`lpf-review-${followFrom}`); followFrom = null; render(); }
+    $('#new-ticket').close();
+    toast(`${t.id} is queued`);
+    wiz.reset();
+  } catch {} finally { delete wiz.dataset.sending; }
 });
 
 $('#resume').addEventListener('click', async () => { const r = await post('/api/resume'); toast(`Resumed ${r.resumed} agent(s).`); });
