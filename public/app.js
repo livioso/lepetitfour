@@ -53,6 +53,29 @@ let pending = [];          // files attached to the next message
 let dragging = null;       // the ticket being dragged on the rail
 const details = new Map(); // ticket id -> its last fetched detail (diff, screen)
 
+// A phone's keyboard. iOS lays it over the page: 100dvh stays the whole screen, and only
+// visualViewport says what is still seen. While it is up, the board is as high as that
+// (style.css: html.kb), and the field in use is brought into sight. Android resizes the
+// page itself (index.html: interactive-widget). Zoomed in by hand: left alone.
+const vv = window.visualViewport;
+const seenHeight = () => (vv && vv.scale < 1.01 ? vv.height : innerHeight);
+function fitKeyboard() {
+  if (!vv || vv.scale > 1.01) return;
+  const root = document.documentElement, up = root.clientHeight - vv.height > 120;
+  const changed = up !== root.classList.contains('kb') || (up && root.style.getPropertyValue('--seen') !== `${vv.height}px`);
+  if (changed) { root.classList.toggle('kb', up); root.style.setProperty('--seen', `${vv.height}px`); }
+  if (!up) return;
+  if (scrollY || vv.offsetTop) scrollTo(0, 0); // iOS pushed the page up to show the field: it fits now
+  if (!changed) return;
+  if (!pop.hidden) pop.style.top = `${Math.max(8, Math.min(parseFloat(pop.style.top), vv.height - pop.offsetHeight - 8))}px`;
+  const el = document.activeElement, term = el?.closest('.term');
+  if (el === wiz.elements.body) growText(el);
+  if (el?.id === 'msg') $('#messages').scrollTop = $('#messages').scrollHeight; // the newest stays by the field
+  if (term) term.scrollIntoView({ block: 'end' }); else if (el !== document.body) el?.scrollIntoView({ block: 'nearest' });
+}
+vv?.addEventListener('resize', fitKeyboard);
+vv?.addEventListener('scroll', fitKeyboard);
+
 async function post(path, body) {
   const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-lpf': '1' }, body: JSON.stringify(body || {}) });
   const out = await res.json().catch(() => ({}));
@@ -1411,7 +1434,7 @@ function wizReady() {
   return true;
 }
 // Most orders are a line or two: the text starts small and grows with what is written.
-const growText = (ta) => { ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight + 2, innerHeight * 0.45)}px`; };
+const growText = (ta) => { ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight + 2, seenHeight() * 0.45)}px`; };
 wiz.elements.body.addEventListener('input', (e) => growText(e.target));
 // Only the rows that apply: a timer's when and does; a ticket's model and ingredients
 // (not for a word to the chef); of when, only the fields its kind uses.
