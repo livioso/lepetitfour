@@ -25,8 +25,9 @@ import { unsent } from './term.js';
 // an agent can call it by name.
 const agentEnv = (extra) => ({ ...extra, LPF_URL: URL_BASE, PATH: `${path.dirname(LPF)}:${process.env.PATH}` });
 
+// label: the name of their herdr workspace, beside the tickets' (order-3fa1c …).
 export const CREW = [
-  { id: 'chef', name: 'Chef de cuisine', initials: 'C', about: 'the software cook: knows the code, researches, turns your asks into tickets, and keeps the line and its timers' },
+  { id: 'chef', name: 'Chef de cuisine', label: 'lpf-chef-de-cuisine', initials: 'C', about: 'the software cook: knows the code, researches, turns your asks into tickets, and keeps the line and its timers' },
 ];
 
 export const STATIONS = [
@@ -248,7 +249,7 @@ export class Kitchen {
       ...this.s.tasks.flatMap((t) => [t.agent?.workspace, t.worktree?.workspace]),
       ...Object.values(this.s.crew).map((c) => c.workspace),
     ].filter(Boolean));
-    const ours = (label) => /^order-[0-9a-f]{5}\b/.test(label || '') ? !!this.store.task(label.slice(0, 11)) : CREW.some((c) => c.name === label);
+    const ours = (label) => /^order-[0-9a-f]{5}\b/.test(label || '') ? !!this.store.task(label.slice(0, 11)) : CREW.some((c) => c.label === label || c.name === label); // by name: from before they had a label
     const here = [this.cfg.repo, HOME].filter(Boolean).map((d) => fs.realpathSync.native(d));
     const inside = (dir) => { try { const d = fs.realpathSync.native(dir); return here.some((h) => d === h || d.startsWith(`${h}/`)); } catch { return false; } };
     const closed = [];
@@ -622,7 +623,7 @@ export class Kitchen {
     const h = this.h;
     let ws;
     const p = (async () => {
-      ws = await H.createWorkspace({ cwd: this.cfg.repo, label: m.name, env: agentEnv({ ...h.env, LPF_ROLE: id, ...(this.cfg.vault ? { LPF_VAULT: this.cfg.vault } : {}) }) });
+      ws = await H.createWorkspace({ cwd: this.cfg.repo, label: m.label, env: agentEnv({ ...h.env, LPF_ROLE: id, ...(this.cfg.vault ? { LPF_VAULT: this.cfg.vault } : {}) }) });
       const name = `lpf-${id}-${Date.now().toString(36)}`;
       this.s.crew[id] = { name, workspace: ws.workspace, pane: ws.pane, harness: h.id, status: 'starting', startedAt: now() };
       this.store.save(`the ${m.name.toLowerCase()} arrives`);

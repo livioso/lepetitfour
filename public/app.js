@@ -414,7 +414,7 @@ function fullHtml(t, d) {
   // then every note after it; what came of it (branch, PR, follow-ups) below.
   const noteLi = (by, text, html = false) => `<li><div class="by">${by}</div><div class="text${html ? ' md' : ''}">${html ? text : esc(text)}</div></li>`;
   const when = (iso) => (ago(iso) === 'just now' ? 'just now' : `${ago(iso)} ago`);
-  const orderHtml = `<ul class="notes">${t.body ? noteLi(`${esc(who(t.by || 'patron'))} · ordered · ${orderedLine(t)} · ${when(t.createdAt)}`, md(linkNamed(t.body)), true) : ''}${t.notes.map((n) => noteLi(`${esc(who(n.by))} · ${esc(n.kind)} · ${when(n.at)}`, n.text)).join('')}</ul>${factsHtml(t, true)}`;
+  const orderHtml = `<ul class="notes">${t.body ? noteLi(`${linkOrders(esc(who(t.by || 'patron')))} · ordered · ${orderedLine(t)} · ${when(t.createdAt)}`, md(linkNamed(t.body)), true) : ''}${t.notes.map((n) => noteLi(`${esc(who(n.by))} · ${esc(n.kind)} · ${when(n.at)}`, n.text)).join('')}</ul>${factsHtml(t, true)}`;
   const nav = (tabs, tab) => `<nav class="tabs">${tabs.map(([k, label]) => `<a class="${k === tab ? 'on' : ''}" href="#/${needsOnly ? 'needs' : 'kitchen'}/${t.id}/${k}" data-tab="${k}" data-id="${t.id}"><span class="lbl" data-label="${label}">${label}</span></a>`).join('')}</nav>`;
   const pick = (tabs, first = tabs[0][0]) => { const tab = tabOf.get(t.id); return tabs.some(([k]) => k === tab) ? tab : first; };
   const nFiles = (d?.diffstat || '').split('\n').length - 1;
@@ -471,7 +471,7 @@ function factsHtml(t, short = false) {
   const rows = [
     short ? null : ['Ingredients', t.ingredients?.length ? esc(names(t.ingredients)) : ''],
     short ? null : ['Grade', `${esc(grade[0].toUpperCase() + grade.slice(1))}${model ? ` <span class="muted">· ${modelTag(model)}</span>` : ''}`],
-    short ? null : ['Ordered', `${when(t.createdAt)}${t.by ? ` by ${esc(who(t.by))}` : ''}`],
+    short ? null : ['Ordered', `${when(t.createdAt)}${t.by ? ` by ${linkOrders(esc(who(t.by)))}` : ''}`],
     t.rounds ? ['Sent back', `${t.rounds} time${t.rounds > 1 ? 's' : ''}`] : null,
     t.runs > 1 ? ['Started', `${t.runs} times`] : null,
     t.worktree?.branch ? ['Branch', `<code>${esc(t.worktree.branch)}</code>`] : null,
@@ -897,6 +897,13 @@ function renderKitchen() {
 // between press and release is lost.
 let drawn = { head: '', body: '' };
 const DRAWER_VIEWS = ['kitchen'];
+let titleOpen = null; // the ticket whose long title is shown whole
+// "Show all" is there only when the title has more than its two lines.
+function fitTitle() {
+  const box = $('#detail .head-title'), h = box?.querySelector('h2');
+  if (h) box.querySelector('button').hidden = !box.classList.contains('all') && h.scrollHeight <= h.clientHeight + 2;
+}
+addEventListener('resize', fitTitle);
 function renderDrawer() {
   const el = $('#detail');
   const id = DRAWER_VIEWS.includes(route.view) ? route.id : null;
@@ -913,8 +920,11 @@ function renderDrawer() {
   const st = statusOf(t);
   // The tabs are part of the header: they stay in reach as the ticket scrolls.
   const { nav, body } = fullHtml(t, details.get(t.id));
-  const head = `<div class="head-title"><h2>${esc(t.title)}</h2>
-      <span class="muted small"><i class="dot ${st.dot}"></i> ${esc(st.text)} · <span class="id-plain">${esc(t.id)}</span></span></div>${headActs(t)}${nav}`;
+  // Where it stands and what can be done are a line of their own, with the close button:
+  // a title, however long, is under them, two lines of it until it is opened.
+  const all = titleOpen === t.id;
+  const head = `<span class="head-status muted small"><i class="dot ${st.dot}"></i> ${esc(st.text)} · <span class="id-plain">${esc(t.id)}</span></span>${headActs(t)}
+      <div class="head-title${all ? ' all' : ''}"><h2>${esc(t.title)}</h2><button class="link" data-act="whole-title" data-id="${t.id}" aria-expanded="${all}" hidden>${all ? 'Show less' : 'Show all'}</button></div>${nav}`;
   const bodyEl = el.querySelector('.body');
   if (el.dataset.for !== id) { drawn = { head: '', body: '' }; bodyEl.innerHTML = ''; }
   if (head !== drawn.head) el.querySelector('header').innerHTML = drawn.head = head;
@@ -922,6 +932,7 @@ function renderDrawer() {
   if (el.dataset.for !== id) bodyEl.scrollTop = 0;
   el.dataset.for = id;
   el.hidden = false;
+  fitTitle();
   if (!details.has(id)) fetchDetail(id).then(() => route.id === id && renderDrawer());
 }
 
@@ -1173,6 +1184,7 @@ document.addEventListener('click', async (e) => {
       f['agent-args'].value = d.args; f['agent-usage'].value = d.usageLimit;
       return toast('Defaults put back: Save to keep them.');
     }
+    if (A === 'whole-title') { titleOpen = titleOpen === id ? null : id; return renderDrawer(); }
     if (A === 'new-schedule') return openTimer();
     if (A === 'run-schedule') { const s = await post('/api/schedules/run', { id }); return toast(`${s.title}: ${s.lastResult}`); }
     if (A === 'run-timers') { const ids = act.dataset.ids.split(','); for (const x of ids) await post('/api/schedules/run', { id: x }); return toast(ids.length > 1 ? `Ran ${ids.length} timers` : 'Ran it'); }
@@ -1310,8 +1322,6 @@ function openPop(at, id, comment, index) {
   document.body.append(pop); pop.classList.remove('inline');
   const r = at.getBoundingClientRect ? at.getBoundingClientRect() : at; // an element, or a rectangle
   pop.hidden = false;
-  pop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8))}px`;
-  pop.style.top = `${r.bottom + 6 + pop.offsetHeight > innerHeight ? Math.max(8, r.top - pop.offsetHeight - 6) : r.bottom + 6}px`;
   pop.querySelector('.what').textContent = comment.file ? `${comment.file}:${comment.line}` : comment.picture ? `The picture ${comment.picture}` : `“${comment.quote.slice(0, 120)}${comment.quote.length > 120 ? '…' : ''}”`;
   const pic = pop.querySelector('.open-pic');
   pic.hidden = !comment.picture;
@@ -1319,6 +1329,9 @@ function openPop(at, id, comment, index) {
   pop.querySelector('[data-pop=add]').textContent = index === undefined ? 'Add comment' : 'Save';
   const ta = pop.querySelector('textarea');
   ta.value = comment.text || '';
+  // Placed last: its height is known only with its words in.
+  pop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8))}px`;
+  pop.style.top = `${r.bottom + 6 + pop.offsetHeight > innerHeight ? Math.max(8, r.top - pop.offsetHeight - 6) : r.bottom + 6}px`;
   ta.focus();
 }
 function closePop() {
@@ -1521,7 +1534,22 @@ function wizReady() {
   return true;
 }
 // Most orders are a line or two: the text starts small and grows with what is written.
-const growText = (ta) => { ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight + 2, seenHeight() * 0.45)}px`; };
+// It stops where the form would no longer fit the window: the buttons stay in sight. In
+// a window too low even for that, the form scrolls above them (.tight). On a phone the
+// form is the whole screen, and scrolls always.
+const growText = (ta) => {
+  const form = $('#new-ticket');
+  form.classList.remove('tight');
+  ta.style.height = 'auto';
+  const want = Math.min(ta.scrollHeight + 2, seenHeight() * 0.45);
+  if (!form.open || matchMedia('(max-width: 640px)').matches) { ta.style.height = `${want}px`; return; }
+  const { top } = form.getBoundingClientRect(); // it opens a little below the window's top
+  const room = seenHeight() - 12 - top - (form.offsetHeight - ta.offsetHeight);
+  ta.style.height = `${Math.max(Math.min(want, room), 72)}px`;
+  form.classList.toggle('tight', form.offsetHeight > seenHeight() - 12 - top);
+  form.style.setProperty('--top', `${top}px`);
+};
+addEventListener('resize', () => { if ($('#new-ticket').open) growText(wiz.elements.body); });
 wiz.elements.body.addEventListener('input', (e) => growText(e.target));
 // Only the rows that apply: a timer's when and does; a ticket's model and ingredients
 // (not for a word to the chef); of when, only the fields its kind uses.
@@ -1533,7 +1561,7 @@ function syncWiz() {
   wiz.querySelectorAll('[data-kind]').forEach((el) => (el.hidden = !el.dataset.kind.split(' ').includes(kind)));
   wiz.elements.body.placeholder = tell ? 'What to tell the chef: Remind me to …, or a job for the chef.' : "What should be cooked? Roughly where, and how we'll know it's done.";
 }
-wiz.addEventListener('change', (e) => { if (e.target.matches('[name=kind], [name=what]')) syncWiz(); });
+wiz.addEventListener('change', (e) => { if (e.target.matches('[name=kind], [name=what]')) { syncWiz(); growText(wiz.elements.body); } });
 // A follow-up takes the review comments along; queued, they are gone from the order.
 function followUp(id) {
   keepPop(); // a comment still being written goes along
@@ -1560,6 +1588,8 @@ function openTicket(prefill = '', mode = 'ticket') {
   wiz.querySelector('[data-wiz=ok]').textContent = mode === 'timer' ? 'Set the timer' : 'Queue it';
   wiz.querySelector('.timer-acts').hidden = true;
   $('#timer-missed').hidden = true;
+  $('#timer-runs').hidden = true;
+  $('#new-ticket').classList.remove('with-runs');
   $('#follows').textContent = '';
   $('#ingredient-pick').innerHTML = K.cookbook.ingredients.map((i) => `<label title="${esc(i.about || '')}"><input type="checkbox" name="ingredient" value="${i.id}"><span>${esc(i.name)}</span></label>`).join('')
     || '<span class="muted small">None in the cookbook yet.</span>';
@@ -1575,6 +1605,27 @@ function openTicket(prefill = '', mode = 'ticket') {
   showMentions(ta);
   asOpened = inForm();
 }
+// A timer's last runs, newest first: the order each one queued (a link), or that it was
+// missed. Runs from before the kitchen kept them are known by the orders they queued.
+function runsHtml(x) {
+  const kept = x.history || [];
+  const before = K.state.tasks.filter((t) => t.by === `schedule ${x.id}` && !kept.some((r) => r.order === t.id)).map((t) => ({ at: t.createdAt, order: t.id }));
+  const runs = [...kept, ...before].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 5);
+  const row = (r) => {
+    const t = r.order && K.state.tasks.find((y) => y.id === r.order);
+    const at = `<span class="at">${esc(when(r.at))}</span>`;
+    if (r.missed) return `<li><i class="dot needs"></i><b class="t-missed">Missed</b>${at}</li>`;
+    if (!t) return `<li><i class="dot"></i><b>${esc(r.result || r.order)}</b>${at}</li>`;
+    const st = statusOf(t);
+    return `<li><a href="#/kitchen/${t.id}" data-run-order><i class="dot ${st.dot}"></i><b class="id-plain">${t.id}</b><span class="st">${esc(st.text)}</span>${at}</a></li>`;
+  };
+  return `<h3>Last runs</h3>${runs.length ? `<ul>${runs.map(row).join('')}</ul>` : '<p class="muted small">None yet.</p>'}`;
+}
+// An order in that list opens in the kitchen: the form closes, unless something in it is not saved.
+$('#timer-runs').addEventListener('click', (e) => {
+  if (!e.target.closest('[data-run-order]') || e.metaKey || e.ctrlKey) return;
+  if (keepsForm()) e.preventDefault(); else $('#new-ticket').close();
+});
 // A timer in the form: a new one, or one to change (and run, or delete: no pausing).
 function openTimer(id) {
   const x = id && K.schedules.find((s) => s.id === id);
@@ -1600,6 +1651,9 @@ function openTimer(id) {
   const m = $('#timer-missed');
   m.hidden = !x.missed;
   if (x.missed) m.innerHTML = `${esc(missedLine(x)).replace(/^m/, 'M')}: the kitchen was closed. <button type="button" class="btn small" data-act="seen-schedule" data-id="${x.id}">Got it</button>`;
+  $('#timer-runs').innerHTML = runsHtml(x);
+  $('#timer-runs').hidden = false;
+  $('#new-ticket').classList.add('with-runs');
   syncWiz();
   growText(f.body);
   asOpened = inForm();
