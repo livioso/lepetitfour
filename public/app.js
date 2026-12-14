@@ -624,7 +624,8 @@ function renderSettings() {
   const num = (name, v) => `<input type="number" name="${name}" min="1" max="12" value="${v}">`;
   pane.innerHTML = `<header class="pane-head"><div style="flex:1"><h2>Settings</h2>
       <p class="sub">Saved to <code>${esc(S.config)}</code>. Changes apply at once; a new model, from the next agent started.</p>
-      <p class="sub" id="version">Le Petit Four ${esc(K.kitchen.version || '')}</p></div></header>
+      <p class="sub" id="version">Le Petit Four ${esc(K.kitchen.version || '')}</p>
+      ${K.kitchen.update ? `<p class="sub" id="update-how"><b>${esc(K.kitchen.update.version)} is fresh out of the oven!</b> Run <code>${esc(K.kitchen.update.command)}</code> <button class="btn small" type="button" data-act="copy-update">Copy</button>, then restart the kitchen.</p>` : ''}</div></header>
     <form class="settings" id="settings-form">
       <fieldset><legend>Kitchen</legend>
         <dl class="facts">
@@ -701,6 +702,8 @@ const ICON = {
   paused: svg('<path d="M6 4.5v7M10 4.5v7"/>'),
   ticket: svg('<path d="M2.5 4.5h11v2.2a1.3 1.3 0 0 0 0 2.6v2.2h-11V9.3a1.3 1.3 0 0 0 0-2.6z"/><path d="M9.5 5v6" stroke-dasharray="1 1.6"/>'),
   tell: svg('<path d="M3 3.5h10a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-.5.5H8l-3 2.5v-2.5H3a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z"/>'),
+  // A petit four with a cherry: a new Le Petit Four.
+  cake: svg('<path d="M2.5 8h11v5.5h-11z"/><path d="M2.5 8c0 2.4 2.75 2.4 2.75.4 0 2.4 2.75 2.4 2.75 0 0 2.4 2.75 2.4 2.75 0 0 2 2.75 2 2.75-.4"/><circle cx="8" cy="5.6" r="1.9"/><path d="M8.3 3.7c.2-1.2.9-1.9 2-2.2"/>'),
   play: svg('<path d="M5.5 3.8v8.4L12.3 8z"/>', true),
 };
 // When a timer runs next, near first: "in 25m", "in 3h 10m", or its day and time.
@@ -1163,6 +1166,7 @@ document.addEventListener('click', async (e) => {
     if (A === 'all-tickets') { needsOnly = false; return go('kitchen'); }
     if (A === 'follow-up') return followUp(id);
     if (A === 'open') return go('kitchen', id);
+    if (A === 'copy-update') { await navigator.clipboard?.writeText(K.kitchen.update?.command || '').catch(() => {}); return toast('Copied the command'); }
     if (A === 'copy-id') { await navigator.clipboard?.writeText(id).catch(() => {}); return toast(`Copied ${id}`); }
     if (A === 'more-group') { +act.dataset.n ? extra.set(id, +act.dataset.n) : extra.delete(id); return render(); }
     if (A === 'toggle-group') { opened.has(id) ? opened.delete(id) : opened.add(id); return render(); }
@@ -1807,6 +1811,10 @@ function connect() {
     const newer = K.kitchen.version && K.kitchen.version !== boardVersion;
     $('#new-version').hidden = !newer;
     if (newer) $('#new-version').textContent = `Reload for ${K.kitchen.version}`;
+    // A newer one on npm: Settings says how to get it. Not beside the reload, which comes first.
+    const update = !newer && K.kitchen.update;
+    $('#update').hidden = !update;
+    if (update) $('#update').innerHTML = `${ICON.cake}<span>${esc(update.version)} is fresh out!</span>`;
     // With nothing chosen yet, open where the patron is needed.
     if (first && !location.hash) { needsOnly = asks().length > 0; openFirst = needsOnly; route = { view: 'kitchen', id: null }; history.replaceState(null, '', needsOnly ? '#/needs' : '#/kitchen'); }
     else if (first && route.view === 'kitchen' && needsOnly && !route.id) openFirst = true;

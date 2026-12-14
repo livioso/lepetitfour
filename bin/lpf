@@ -146,8 +146,11 @@ Next:  lpf serve   then   lpf open`);
     console.log('Le Petit Four\n');
     if (!doctorReport(checks(cfg || {}))) die('install what is needed above, then run lpf again.');
     console.log('');
-    if (await fetch(`${URL_BASE}/api/state`).then((r) => r.ok).catch(() => false)) {
+    const open = await fetch(`${URL_BASE}/api/state`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (open) {
       console.log(`The kitchen is already open: ${URL_BASE}`);
+      const { version, update } = open.kitchen || {};
+      if (update) console.log(`Le Petit Four ${update.version} is out (this is ${version}). To update: ${update.command}, then restart the kitchen.`);
       openBrowser();
       break;
     }

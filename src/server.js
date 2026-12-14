@@ -14,6 +14,7 @@ import { ROOT, PORT } from './paths.js';
 import { Schedule, describe } from './schedule.js';
 import { DB, CONFIG } from './store.js';
 import * as Term from './term.js';
+import { Updates, UPDATE } from './updates.js';
 
 // Which Le Petit Four this is: the board shows it, and offers a reload when the kitchen runs a newer one.
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
@@ -47,6 +48,10 @@ export async function serve() {
   const store = new Store();
   const k = new Kitchen(store, cfg);
   const sched = new Schedule(k);
+  const updates = new Updates(VERSION, (v) => {
+    if (v) console.log(`Le Petit Four ${v} is out (this is ${VERSION}). To update: ${UPDATE}, then restart the kitchen.`);
+    store.touch();
+  });
 
   const snapshot = () => ({
     state: store.state,
@@ -56,7 +61,7 @@ export async function serve() {
     cookbook: (({ ingredients, folder }) => ({ folder,
       ingredients: ingredients.map(({ id, name, about, tasting, body }) => ({ id, name, about, tasting, body })) }))(cookbook()),
     settings: { ...k.settings(), db: DB, config: CONFIG, url: `http://127.0.0.1:${PORT}` },
-    kitchen: { repo: cfg.repo, folder: !!cfg.folder, name: path.basename(cfg.repo), base: cfg.base, parallel: k.cfg.parallel, capacity: { stove: k.cfg.parallel }, burners: k.burners(), grades: k.grades(), harness: k.h.name, patron: k.patron, chef: k.cfg.chef !== false, version: VERSION },
+    kitchen: { repo: cfg.repo, folder: !!cfg.folder, name: path.basename(cfg.repo), base: cfg.base, parallel: k.cfg.parallel, capacity: { stove: k.cfg.parallel }, burners: k.burners(), grades: k.grades(), harness: k.h.name, patron: k.patron, chef: k.cfg.chef !== false, version: VERSION, update: updates.latest && { version: updates.latest, command: UPDATE } },
   });
 
   const routes = {
@@ -178,6 +183,8 @@ export async function serve() {
   sched.tick({ greet: true }).catch(() => {});
   // A merged PR is looked for every minute (LPF_MERGE_MS, for the tests).
   setInterval(() => k.watchMerges().catch(() => {}), Number(process.env.LPF_MERGE_MS) || 60_000);
+  // A newer Le Petit Four on npm: asked on opening, and every hour after.
+  if (cfg.updates !== false) updates.start();
   // Cleaning as you go: on opening, and every ten minutes after.
   k.tidy().catch(() => {});
   setInterval(() => k.tidy().catch(() => {}), 600_000);

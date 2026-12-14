@@ -1,6 +1,6 @@
 // A throwaway kitchen for a test: a temp home, a temp git repository, the fake
 // herdr and gh (it answers from a file the test sets) first on the PATH, and the real server
-// (bin/lpf serve) on a free port. Nothing of the patron's own is touched.
+// (bin/lpf serve) on a free port. npm is never asked: a test that needs an answer sets LPF_REGISTRY. Nothing of the patron's own is touched.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -78,7 +78,8 @@ export async function startKitchen({ config = {}, herdr = {}, gh = {}, env: extr
   // A kitchen from before: its state, imported on start as an old state.json is.
   if (state) fs.writeFileSync(path.join(home, 'state.json'), JSON.stringify(state));
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, LPF_HOME: home, LPF_PORT: String(port), LPF_URL: `http://127.0.0.1:${port}`,
-    FAKE_HERDR_STATE: stateFile, FAKE_HERDR_LOG: logFile, FAKE_GH_STATE: ghFile, FAKE_GH_LOG: ghLog, ...extraEnv };
+    FAKE_HERDR_STATE: stateFile, FAKE_HERDR_LOG: logFile, FAKE_GH_STATE: ghFile, FAKE_GH_LOG: ghLog,
+    LPF_REGISTRY: 'http://127.0.0.1:9', ...extraEnv };
   const proc = spawn(process.execPath, [LPF, 'serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
   proc.stdout.on('data', (d) => { output += d; });

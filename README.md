@@ -28,4 +28,6 @@ Or let your coding agent do it: *Set up Le Petit Four for me: https://livioso.gi
 
 `lpf` checks what it needs (Node 22.13+, git, herdr, Claude Code or opencode; `gh` for PRs) and says how to get what is missing. Then it sets up the kitchen on the repository, opens it, and opens the board. `lpf doctor` runs the checks alone.
 
+Once an hour the kitchen asks npm whether a newer version is out; the board then says so, and Settings how to get it. It never updates by itself. To stop asking, set `"updates": false` in `~/.lepetitfour/config.json` and restart.
+
 Press `?` on the board for the keys.
