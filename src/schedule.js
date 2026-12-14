@@ -103,6 +103,10 @@ export function parseWhen(text, now = new Date()) {
   throw bad(`lpf does not understand when "${text}". Try: in 2h, 18:00, tomorrow 09:00, weekdays 09:00, daily 18:30, tue,thu 09:00, every 4h from 08:00, or once 2026-12-24 09:00`);
 }
 
+// A timer's last runs, the missed ones too, newest first: the board lists them in the timer.
+const RUNS_KEPT = 5;
+const note = (s, run) => { s.history = [run, ...(s.history || [])].slice(0, RUNS_KEPT); };
+
 const when = (iso) => new Date(iso).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 export class Schedule {
@@ -187,11 +191,13 @@ export class Schedule {
   async run(id) {
     const s = this.find(id);
     s.missed = null;
+    let order;
     try {
       if (s.what === 'ticket') {
         const parent = s.follows && this.k.store.task(s.follows);
         const t = this.k.addTicket({ title: s.title, body: s.text, grade: s.grade || 'simple', by: `schedule ${s.id}`,
           ...(parent ? { ingredients: parent.ingredients } : s.ingredients ? { ingredients: s.ingredients } : {}) });
+        order = t.id;
         s.lastResult = `queued ${t.id}`;
       } else {
         await this.k.tellCrew(s.to, `(${s.id}: ${s.title}) ${s.text}`, [], { from: 'kitchen', shown: `Timer: ${s.title}` });
@@ -201,6 +207,7 @@ export class Schedule {
       s.lastResult = `failed: ${e.message}`;
     }
     s.lastRun = new Date().toISOString();
+    note(s, { at: s.lastRun, result: s.lastResult, ...(order ? { order } : {}) });
     s.runs++;
     s.nextRun = s.enabled ? nextRun(s.when)?.toISOString() ?? null : null;
     if (s.when.kind === 'once') s.enabled = false;
@@ -230,6 +237,7 @@ export class Schedule {
     const due = s.nextRun;
     s.missed = { at: due };
     s.lastResult = `missed ${when(due)}: skipped`;
+    note(s, { at: due, missed: true });
     if (s.when.kind === 'once') { s.enabled = false; s.nextRun = null; }
     else s.nextRun = nextRun(s.when)?.toISOString() ?? null;
     this.k.store.save(`scheduled ${s.id} ${s.lastResult}`);

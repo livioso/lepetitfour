@@ -163,6 +163,7 @@ describe('the line', { concurrency: 3 }, () => {
     herdr: ({ repo }) => ({
       workspaces: [
         { workspace_id: 'wChef', label: 'Chef de cuisine' },
+        { workspace_id: 'wNew', label: 'lpf-chef-de-cuisine' },
         { workspace_id: 'wBusy', label: 'Chef de cuisine' },
         { workspace_id: 'wAway', label: 'Chef de cuisine' },
         { workspace_id: 'wMine', label: 'my own work' },
@@ -170,6 +171,7 @@ describe('the line', { concurrency: 3 }, () => {
       ],
       panes: [
         { pane_id: 'wChef:p1', cwd: repo, agent_status: 'idle' },
+        { pane_id: 'wNew:p1', cwd: repo, agent_status: 'idle' },
         { pane_id: 'wBusy:p1', cwd: repo, agent_status: 'working' },
         { pane_id: 'wAway:p1', cwd: '/', agent_status: 'idle' },
         { pane_id: 'wMine:p1', cwd: repo, agent_status: 'idle' },
@@ -181,7 +183,7 @@ describe('the line', { concurrency: 3 }, () => {
       const text = (await k.state()).state.log.map((l) => l.what).join('\n');
       return /tidied up/.test(text) && text;
     }, { what: 'the tidy' });
-    assert.match(log, /tidied up 1 workspace left behind: wChef/);
-    assert.deepEqual(k.called('workspace', 'close').map((c) => c[2]), ['wChef']);
+    assert.match(log, /tidied up 2 workspaces left behind: wChef \(Chef de cuisine\), wNew \(lpf-chef-de-cuisine\)/);
+    assert.deepEqual(k.called('workspace', 'close').map((c) => c[2]), ['wChef', 'wNew']);
   }));
 });

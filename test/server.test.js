@@ -339,6 +339,7 @@ describe('the chef', () => {
     assert.ok(s.state.chat.some((c) => c.from === 'patron' && c.text === `What about #${t.id}?`));
     const chef = s.state.crew.chef;
     assert.match(chef.name, /^lpf-chef-/);
+    assert.ok(k.called('workspace', 'create').some((c) => c[c.indexOf('--label') + 1] === 'lpf-chef-de-cuisine'), 'its workspace is named as the kitchen\'s');
     const said = prompts(chef.name);
     assert.match(said[0], /^Read .+\.md and follow it\.$/, 'first its brief');
     const msg = said.find((p) => p.startsWith('tester: What about'));
