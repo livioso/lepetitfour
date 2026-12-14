@@ -12,10 +12,9 @@ const cmd = args.slice(0, 2).join(' ');
 
 // One writer at a time: the kitchen calls herdr from several places at once.
 const lock = `${STATE}.lock`;
-const until = Date.now() + 5000;
-while (true) {
-  try { fs.mkdirSync(lock); break; } catch { if (Date.now() > until) break; }
-}
+let until = Date.now() + 5000;
+const take = () => { while (true) { try { fs.mkdirSync(lock); break; } catch { if (Date.now() > until) break; } } };
+take();
 const done = (code = 0) => { try { fs.rmdirSync(lock); } catch {} process.exit(code); };
 
 let s = { n: 0, agents: {}, fail: [] };
@@ -59,6 +58,8 @@ switch (cmd) {
     if (s.startAfter) {
       try { fs.rmdirSync(lock); } catch {}
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s.startAfter);
+      until = Date.now() + 5000;
+      take();
       s = { ...s, ...JSON.parse(fs.readFileSync(STATE, 'utf8')) };
     }
     s.agents[args[2]] = s.startStatus || 'idle'; ok(); break;

@@ -10,7 +10,7 @@ const kitchen = async (opts, fn) => { const k = await startKitchen(opts); try { 
 const order = async (k, body, x = {}) => (await k.post('/api/tickets', { body, ...x })).body;
 const cooking = (k, id) => ticketAt(k, id, 'stove', (t) => t.agent?.status && t.agent.status !== 'starting');
 
-describe('the line', { concurrency: true }, () => {
+describe('the line', { concurrency: 3 }, () => {
   test('one burner: the second order waits, in the order the patron gives', () => kitchen({ config: { parallel: 1 } }, async (k) => {
     const a = await order(k, 'first');
     await cooking(k, a.id);

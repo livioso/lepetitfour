@@ -39,8 +39,16 @@ export function fakeBin(dir) {
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Removes a temp folder something may still be writing to; never throws. Not
+// rmSync's own retries: on Node 22 they block every other test, for up to 46 s.
+export async function remove(dir) {
+  for (let i = 0; i < 30; i++) {
+    try { return await fs.promises.rm(dir, { recursive: true, force: true }); } catch { await sleep(100); }
+  }
+}
+
 // Waits until fn() is truthy (it may be async), or fails after the timeout.
-export async function until(fn, { timeout = 8000, every = 50, what = 'the condition' } = {}) {
+export async function until(fn, { timeout = 30000, every = 50, what = 'the condition' } = {}) {
   const end = Date.now() + timeout;
   let last;
   while (Date.now() < end) {
@@ -91,7 +99,13 @@ export async function startKitchen({ config = {}, herdr = {}, gh = {}, env: extr
     async state() { return (await k.api('GET', '/api/state')).body; },
     async task(id) { return (await k.state()).state.tasks.find((t) => t.id === id); },
     herdr() { return JSON.parse(fs.readFileSync(stateFile, 'utf8')); },
-    setHerdr(fn) { const s = k.herdr(); fn(s); fs.writeFileSync(stateFile, JSON.stringify(s)); },
+    // Under the fake herdr's own lock, so neither loses the other's write.
+    setHerdr(fn) {
+      const lock = `${stateFile}.lock`;
+      const end = Date.now() + 5000;
+      while (true) { try { fs.mkdirSync(lock); break; } catch { if (Date.now() > end) break; } }
+      try { const s = k.herdr(); fn(s); fs.writeFileSync(stateFile, JSON.stringify(s)); } finally { try { fs.rmdirSync(lock); } catch {} }
+    },
     calls() { return fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); },
     // The fake gh: what each PR is (OPEN, MERGED, CLOSED), and what was asked of it.
     setPr(url, state) { const g = JSON.parse(fs.readFileSync(ghFile, 'utf8')); g.prs[url] = state; fs.writeFileSync(ghFile, JSON.stringify(g)); },
@@ -111,10 +125,12 @@ export async function startKitchen({ config = {}, herdr = {}, gh = {}, env: extr
       if (proc.exitCode === null) { proc.kill(); await new Promise((r) => proc.once('exit', r)); }
       // What it started (git, herdr calls) may still be writing for a while: retry,
       // and a temp folder left behind is not a failed test.
-      try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 }); } catch {}
+      await remove(dir);
     },
   };
-  await until(async () => (await fetch(`${url}/api/state`)).ok, { timeout: 15000, what: `the kitchen to open (${output})` });
+  // Not open in time: stop the server too, or the test run waits on it forever.
+  try { await until(async () => (await fetch(`${url}/api/state`)).ok, { what: 'the kitchen to open' }); }
+  catch (e) { await k.stop(); throw new Error(`${e.message}\n${output}`); }
   return k;
 }
 

@@ -52,7 +52,7 @@ const perHarness = (v) => (v && Object.values(v).some((x) => typeof x === 'strin
 // agent is gone counts on the second look, not the first.
 const IDLE_NO_REPORT_MS = 120_000;
 const BLOCKED_MS = 20_000;
-const BACK_TO_REVIEW_MS = 30_000;
+const BACK_TO_REVIEW_MS = Number(process.env.LPF_REST_MS) || 30_000; // LPF_REST_MS: for the tests
 
 const run = (cmd, args, opts = {}) =>
   new Promise((resolve) =>

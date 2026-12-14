@@ -30,7 +30,7 @@ export function checks(cfg = {}) {
   const gh = version('gh');
   const ghAuth = gh ? (() => { try { execFileSync('gh', ['auth', 'status'], { stdio: 'ignore', timeout: 10_000 }); return true; } catch { return false; } })() : false;
   return [
-    { name: 'Node.js', need: true, ok: atLeast(node, '22.5.0'), found: node, fix: 'Node 22.5 or newer: https://nodejs.org' },
+    { name: 'Node.js', need: true, ok: atLeast(node, '22.13.0'), found: node, fix: 'Node 22.13 or newer: https://nodejs.org' },
     { name: 'git', need: true, ok: !!version('git'), found: version('git'), fix: 'https://git-scm.com/downloads' },
     { name: 'herdr', need: true, ok: !!herdrUp, found: herdr && (herdrUp ? herdr : `${herdr}, not running`),
       fix: herdr ? 'open herdr: run herdr in a terminal, and keep it open' : 'curl -fsSL https://releases.herdr.dev/app/install.sh | sh, then run herdr' },

@@ -21,7 +21,7 @@ async function tasting(k, prs) {
 }
 const asked = (k, url) => k.ghCalls().filter((c) => c[0] === 'pr' && c[1] === 'view' && c[2] === url).length;
 
-describe('served on merge', { concurrency: true }, () => {
+describe('served on merge', { concurrency: 3 }, () => {
   test('an open PR stays at tasting; merged, it is served', () => kitchen({}, async (k) => {
     k.setPr(PR, 'OPEN');
     const id = await tasting(k, [PR]);

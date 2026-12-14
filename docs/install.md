@@ -11,7 +11,7 @@ You are a coding agent, and your user wants Le Petit Four on this machine. Le Pe
 
 ## 1. Check the machine
 
-Run `node --version`. It must be 22.5 or newer. If not, ask the user how they install Node (nvm, Homebrew, or https://nodejs.org) and help them.
+Run `node --version`. It must be 22.13 or newer. If not, ask the user how they install Node (nvm, Homebrew, or https://nodejs.org) and help them.
 
 Then install Le Petit Four, and let it check the rest:
 
