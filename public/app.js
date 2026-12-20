@@ -1522,7 +1522,7 @@ function showMentions(ta) {
   const at = /(?:^|\s)#([\w-]*)$/.exec(ta.value.slice(0, ta.selectionStart));
   const pick = at ? mentionable(at[1].toLowerCase(), ta.matches('#msg')) : [];
   const follows = ta.matches('#ticket-form textarea') ? named(ta.value) : [];
-  box.innerHTML = pick.length ? `<div class="pick">${pick.map((t) => `<button type="button" data-mention="${t.id}"><b>${t.id}</b> ${esc(t.title)} <span class="muted">${esc(t.where)}</span></button>`).join('')}</div>` : '';
+  box.innerHTML = pick.length ? `<div class="pick" role="listbox">${pick.map((t, i) => `<button type="button" role="option" aria-selected="${i === 0}" tabindex="-1" data-mention="${t.id}"><b>${t.id}</b> ${esc(t.title)} <span class="muted">${esc(t.where)}</span></button>`).join('')}</div>` : '';
   // The ticket's follow-up line has a place of its own, always there: nothing below it moves.
   if (ta.matches('#ticket-form textarea')) {
     $('#follows').innerHTML = follows.length
@@ -1559,14 +1559,29 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-mention]');
   if (b) nameOrder($(Object.keys(MENTION).find((sel) => $(MENTION[sel]).contains(b))), b.dataset.mention);
 });
-// With the list open, Tab or Enter names the first order, Escape closes it; before the composer's Enter sends.
+// With the list open, ↑ and ↓ mark an order, Tab or Enter names the marked one,
+// Escape closes it; before the composer's Enter sends. The mouse marks too.
+const markMention = (list, el) => { for (const b of list.querySelectorAll('[data-mention]')) b.setAttribute('aria-selected', String(b === el)); };
 document.addEventListener('keydown', (e) => {
   const ta = mentionField(e.target);
-  const first = ta && $(MENTION[Object.keys(MENTION).find((sel) => ta.matches(sel))]).querySelector('[data-mention]');
-  if (!first) return;
-  if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) { e.preventDefault(); e.stopImmediatePropagation(); nameOrder(ta, first.dataset.mention); }
-  if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); first.closest('.mentions').innerHTML = ''; }
+  const list = ta && $(MENTION[Object.keys(MENTION).find((sel) => ta.matches(sel))]);
+  const all = list ? [...list.querySelectorAll('[data-mention]')] : [];
+  if (!all.length || e.metaKey || e.ctrlKey || e.altKey) return;
+  const at = Math.max(0, all.findIndex((b) => b.getAttribute('aria-selected') === 'true'));
+  const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    stop();
+    const next = all[(at + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length];
+    markMention(list, next);
+    next.scrollIntoView({ block: 'nearest' });
+  }
+  if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) { stop(); nameOrder(ta, all[at].dataset.mention); }
+  if (e.key === 'Escape') { stop(); list.innerHTML = ''; }
 }, true);
+document.addEventListener('mousemove', (e) => {
+  const b = e.target.closest?.('[data-mention]');
+  if (b && b.getAttribute('aria-selected') !== 'true') markMention(b.closest('.mentions'), b);
+});
 
 // An order or timer named in a chat message links to it.
 const linkNamed = (text) => String(text ?? '').replace(/#?\b((order|timer)-[0-9a-f]{5})\b/g, (m, id, kind) => (kind === 'order'
@@ -1637,9 +1652,19 @@ function syncWiz() {
   wiz.querySelectorAll('.ticket-only').forEach((el) => (el.hidden = tell));
   const kind = wiz.elements.kind.value;
   wiz.querySelectorAll('[data-kind]').forEach((el) => (el.hidden = !el.dataset.kind.split(' ').includes(kind)));
+  numberChoices();
   wiz.elements.body.placeholder = tell ? 'What to tell the chef: Remind me to …, or a job for the chef.' : "What should be cooked? Roughly where, and how we'll know it's done.";
 }
 wiz.addEventListener('change', (e) => { if (e.target.matches('[name=kind], [name=what]')) { syncWiz(); growText(wiz.elements.body); } });
+// By keys: once on the choices (Tab from the text), 1 to 9 pick them, in the
+// order they are shown; each shows its number while the keyboard is there.
+const choices = () => [...wiz.querySelectorAll('[name=what], [name=grade], [name=ingredient]')].filter((el) => !el.closest('[hidden]')).slice(0, 9);
+function numberChoices() {
+  wiz.querySelectorAll('[data-key]').forEach((el) => el.removeAttribute('data-key'));
+  const list = choices();
+  list.forEach((el, i) => el.nextElementSibling?.setAttribute('data-key', i + 1));
+  wiz.querySelector('.form-keys').textContent = list.length ? `1–${list.length} to pick` : '';
+}
 // A follow-up takes the review comments along; queued, they are gone from the order.
 function followUp(id) {
   keepPop(); // a comment still being written goes along
@@ -1758,6 +1783,15 @@ wiz.addEventListener('keydown', (e) => {
     return wizReady() && wiz.requestSubmit(wiz.querySelector('[data-wiz=queue]'));
   }
   if (e.key === 'Enter' && e.target.matches('input[type=checkbox], input[type=radio]')) { e.preventDefault(); e.target.click(); }
+  // 1 to 9, on a choice or a button (not while typing): picks that choice.
+  const n = /^Digit([1-9])$/.exec(e.code)?.[1];
+  if (n && !(e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) && e.target.matches('input[type=checkbox], input[type=radio], button')) {
+    const el = choices()[n - 1];
+    if (!el) return;
+    e.preventDefault();
+    el.click();
+    if (el.type === 'radio' || e.target.name === el.name) el.focus();
+  }
 });
 wiz.addEventListener('submit', async (e) => {
   if (e.submitter?.value !== 'ok') return;

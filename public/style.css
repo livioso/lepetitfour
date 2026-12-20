@@ -489,7 +489,7 @@ details.ingredient .md { padding: 6px 0 2px 16px; color: var(--ink); }
 .mentions { display: flex; flex-direction: column; gap: 6px; margin-top: -2px; }
 .mentions .pick { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #fff; }
 .mentions .pick button { all: unset; cursor: pointer; padding: 6px 10px; font-size: 13px; display: flex; gap: 8px; align-items: baseline; }
-.mentions .pick button:hover { background: var(--wall); }
+.mentions .pick button[aria-selected=true] { background: var(--wall); box-shadow: inset 2px 0 0 var(--copper); }
 .mentions .pick b { font: 600 11.5px var(--mono); color: var(--copper); }
 .dish .diagram { margin: 10px 0; text-align: center; }
 .dish .diagram svg { max-width: 100%; height: auto; }
@@ -627,7 +627,11 @@ kbd { font: 11px/1 var(--mono, monospace); min-width: 18px; text-align: center; 
 /* key labels where you look: quiet, on the thing they press */
 kbd.k { font-size: 10px; padding: 2px 4px; min-width: 0; margin-left: 7px; border-bottom-width: 1px; color: var(--muted); background: transparent; opacity: .75; vertical-align: 1px; }
 .btn.primary kbd.k { color: inherit; border-color: currentColor; opacity: .6; }
-.form-keys { margin-right: auto; align-self: center; }
+.form-keys { margin-right: auto; align-self: center; font-size: 12px; color: var(--muted); visibility: hidden; }
+/* On the choices by keys: each shows the number that picks it, and the line says so. */
+#ticket-form [data-key]::after { content: attr(data-key); display: none; margin-left: 6px; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; font: 500 10.5px/16px var(--mono); color: var(--muted); background: #fff; }
+#ticket-form:has(.opt-row input:focus-visible, .wiz-foot button:focus-visible) [data-key]::after { display: inline-block; }
+#ticket-form:has(.opt-row input:focus-visible, .wiz-foot button:focus-visible) .form-keys { visibility: visible; }
 .form-keys kbd.k { margin-left: 0; }
 /* the chef asks with its answers */
 .choices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
