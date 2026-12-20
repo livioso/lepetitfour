@@ -6,6 +6,7 @@
 //                         optionally tasting (what the patron does when it is
 //                         ready, "Review the PR"); the body is what the cook
 //                         is told, with {branch} {base} {from} {ticket} {worktree} {tasting}
+//                         (see placeholders in briefs.js)
 //
 // A "worktree…" ingredient is also mechanical: with one, the cook works on a
 // branch of its own; without it, it works in the repository and changes no code.
