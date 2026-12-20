@@ -8,7 +8,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Store, loadConfig } from './store.js';
-import { cookbook, watchKitchen, tastingDir } from './ingredients.js';
+import { cookbook, watchKitchen, tastingDir, saveIngredient, deleteIngredient } from './ingredients.js';
 import { Kitchen, STATIONS, CREW } from './kitchen.js';
 import { ROOT, PORT } from './paths.js';
 import { Schedule, describe } from './schedule.js';
@@ -77,6 +77,8 @@ export async function serve() {
     'POST /api/schedules/delete': (b) => sched.remove(b.id),
     'POST /api/schedules/seen': (b) => sched.seen(b.id),
     'POST /api/settings': (b) => k.updateSettings(b),
+    'POST /api/ingredients': (b) => { const i = saveIngredient(b); store.touch(); return i; },
+    'POST /api/ingredients/delete': (b) => { const r = deleteIngredient(b.id); store.touch(); return r; },
     'POST /api/resume': () => k.resumeAll(),
   };
   const taskRoutes = {

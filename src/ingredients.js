@@ -122,3 +122,52 @@ export function watchKitchen(onChange) {
     });
   } catch {}
 }
+
+// --- changed on the board ------------------------------------------------------------
+// The patron edits an ingredient in Settings: its file is written, and committed,
+// so every change can be seen and undone in the kitchen's git history.
+
+const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
+const line = (v) => String(v ?? '').replace(/[\r\n]+/g, ' ').trim();
+const fileOf = (id) => path.join(KITCHEN, 'ingredients', `${id}.md`);
+
+function commit(message) {
+  try {
+    git('add', '-A', 'ingredients');
+    git('-c', 'user.name=Le Petit Four', '-c', 'user.email=kitchen@lepetitfour.local', 'commit', '-q', '-m', message);
+  } catch {} // nothing changed, or no git: the file is what counts
+}
+
+// A new one is named from its name: "Run the tests" → run-the-tests (run-the-tests-2, …).
+function newId(name) {
+  const base = line(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'ingredient';
+  let id = base;
+  for (let n = 2; fs.existsSync(fileOf(id)); n++) id = `${base}-${n}`;
+  return id;
+}
+
+export function saveIngredient({ id, name, about, tasting, body } = {}) {
+  name = line(name);
+  if (!name) throw bad('an ingredient needs a name');
+  const fresh = !id;
+  if (fresh) id = newId(name);
+  else if (!/^[\w-]+$/.test(id) || !fs.existsSync(fileOf(id))) throw bad(`no ingredient ${id}`, 404);
+  // What the file says besides (its order, keys of the chef's own) is kept as it was.
+  const old = fresh ? { meta: {} } : parse(fs.readFileSync(fileOf(id), 'utf8'));
+  const order = fresh ? Math.max(0, ...cookbook().ingredients.map((i) => i.order).filter((o) => o < 999)) + 10 : old.meta.order;
+  const meta = { ...old.meta, name, about: line(about), order, tasting: line(tasting) };
+  const head = Object.entries(meta).filter(([, v]) => v !== '' && v != null)
+    .map(([k, v]) => `${k}: ${Array.isArray(v) ? `[${v.join(', ')}]` : v}`).join('\n');
+  fs.mkdirSync(path.dirname(fileOf(id)), { recursive: true });
+  fs.writeFileSync(fileOf(id), `---\n${head}\n---\n${String(body ?? '').replace(/\r\n/g, '\n').trim()}\n`);
+  commit(`${fresh ? 'New ingredient' : 'Changed'}: ${name}`);
+  return cookbook().ingredients.find((i) => i.id === id);
+}
+
+export function deleteIngredient(id) {
+  if (!/^[\w-]+$/.test(String(id)) || !fs.existsSync(fileOf(id))) throw bad(`no ingredient ${id}`, 404);
+  const { name } = cookbook().ingredients.find((i) => i.id === id);
+  fs.rmSync(fileOf(id));
+  commit(`Removed ingredient: ${name}`);
+  return { ok: true };
+}

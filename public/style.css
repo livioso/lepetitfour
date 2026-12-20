@@ -306,15 +306,59 @@ table.lines tr.drop-before td { box-shadow: inset 0 3px 0 var(--copper); }
 :where(.side-foot) > a.btn { margin: 0 -8px; }
 #update { justify-content: flex-start; gap: 10px; padding: 7px 9px; background: var(--butter-soft); border-color: var(--butter); font-weight: 600; }
 #update .ico { width: 20px; height: 20px; color: var(--tomato); }
-.settings { padding: 20px 24px 48px; display: flex; flex-direction: column; gap: 16px; max-width: 760px; }
-.settings fieldset { border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 10px; background: var(--paper); margin: 0; }
-.settings legend { font-weight: 600; padding: 0 4px; }
-.settings label { display: flex; flex-direction: column; gap: 5px; font-weight: 500; }
-.settings input, .settings select { font: inherit; font-weight: 400; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; background: #fff; }
-.settings .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px 16px; }
-.settings .facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
-.settings .facts dt { color: var(--muted); }
-.settings .facts dd { margin: 0; overflow-wrap: anywhere; }
+.settings { padding: 24px 24px 26px; display: flex; flex-direction: column; gap: 26px; max-width: 640px; }
+.set h3 { font-size: 11px; font-weight: 600; line-height: 1; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px 2px; }
+.set-card { background: #fff; border: 1px solid var(--line); border-radius: 10px; }
+.set-card > * + * { border-top: 1px solid var(--line); }
+.set-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 14px; min-height: 44px; box-sizing: border-box; }
+.set-l { display: flex; flex-direction: column; gap: 1px; font-weight: 500; flex: none; }
+.set-l small { font-size: 12px; font-weight: 400; color: var(--muted); }
+.set-v { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); background: none; padding: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: right; }
+.set-hint { margin: 7px 0 0 2px; font-size: 12px; color: var(--muted); }
+.set-hint code { background: none; padding: 0; }
+.settings input, .settings select { font: inherit; font-weight: 400; border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; background: #fff; }
+.settings select { min-width: 200px; }
+.set-in { width: 240px; }
+.set-in.mono { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace !important; width: 300px; }
+.settings .set-num { width: 64px; text-align: right; }
+.set.adv > summary { list-style: none; cursor: pointer; }
+.set.adv > summary::-webkit-details-marker { display: none; }
+.set.adv > summary h3 { display: inline-block; }
+.set.adv > summary h3::after { content: ' ›'; display: inline-block; margin-left: 4px; transition: transform .15s; }
+.set.adv[open] > summary h3::after { transform: rotate(90deg); }
+.set.adv > summary:hover h3 { color: var(--ink); }
+.set-card details.ingredient { border-top: 0; padding: 0; }
+.set-card > details.ingredient + details.ingredient { border-top: 1px solid var(--line); }
+.set-card details.ingredient summary { padding: 11px 14px; display: flex; gap: 10px; align-items: baseline; }
+.set-card details.ingredient summary span { color: var(--muted); font-size: 12.5px; }
+.set-card details.ingredient summary { list-style: none; cursor: pointer; }
+.set-card details.ingredient summary::-webkit-details-marker { display: none; }
+.set-card details.ingredient summary::after { content: '›'; margin-left: auto; color: var(--muted); transition: transform .15s; }
+.set-card details.ingredient[open] summary::after { transform: rotate(90deg); }
+.set-card details.ingredient summary:hover b, .set-card details.ingredient summary:hover .add { color: var(--copper); }
+.set-card details.ingredient.new summary .add { color: var(--muted); font-size: 13.5px; }
+.set-card details.ingredient.new summary::after { content: none; }
+.set-card details.ingredient[open] { background: var(--paper); }
+.set-card details.ingredient:first-child { border-radius: 10px 10px 0 0; }
+.set-card details.ingredient:last-child { border-radius: 0 0 10px 10px; }
+.ing-edit { padding: 2px 14px 14px; display: flex; flex-direction: column; gap: 12px; }
+.ing-edit label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.ing-edit label small { font-weight: 400; }
+.ing-edit label small code { background: none; padding: 0; color: var(--ink); font-size: 11.5px; margin-right: 4px; }
+.ing-edit input { font: inherit; font-size: 13.5px; font-weight: 400; color: var(--ink); border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px; background: #fff; }
+.ing-edit input:focus, .ing-edit textarea:focus { outline: none; border-color: var(--copper); box-shadow: 0 0 0 3px var(--copper-soft); }
+.ing-edit textarea { color: var(--ink); font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; background: #fff; resize: vertical; width: 100%; box-sizing: border-box; }
+.ing-grid { display: grid; grid-template-columns: 1fr 1.6fr; gap: 12px; }
+.ing-acts { display: flex; gap: 8px; align-items: center; }
+.btn.danger { color: var(--tomato); }
+.btn.danger:hover { background: var(--tomato-soft); }
+.settings-more { max-width: 640px; padding: 0 24px; }
+.settings-more + .settings-more { padding-top: 26px; padding-bottom: 48px; }
+.settings .actions { margin-top: -8px; }
+.set-about { border-top: 1px solid var(--line); padding-top: 14px; font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 8px; }
+.set-about #version { color: var(--ink); font-weight: 500; }
+.set-about dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 14px; margin: 0; }
+.set-about dd { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 
 /* timers: the days a timer runs on */
 .days { display: inline-flex; gap: 4px; }
@@ -381,7 +425,6 @@ table.lines tr.on td { background: var(--copper-soft); }
 .feedback textarea { width: 100%; }
 .feedback .actions { align-items: center; }
 a.add-row { text-decoration: none; }
-.settings input[name=agent-usage], .settings input[name=agent-args] { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; width: 100%; }
 
 /* A timer that came due while the kitchen was closed. */
 .missed { margin: 16px 24px 0; max-width: 632px; padding: 10px 14px; border-radius: 10px; background: var(--tomato-soft); color: var(--tomato); display: flex; align-items: center; gap: 12px; justify-content: space-between; }

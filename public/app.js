@@ -618,55 +618,119 @@ function renderSettings() {
   const pane = $('#settings-pane');
   // Not under the patron's typing: the form is drawn again only when they are not in it.
   if (pane.contains(document.activeElement) && document.activeElement.matches('input, select, textarea')) return;
+  if (pane.querySelector('.ing-edit[data-dirty]')) return;
   const S = K.settings;
-  const num = (name, v) => `<input type="number" name="${name}" min="1" max="12" value="${v}">`;
+  const row = (label, hint, control) => `<label class="set-row"><span class="set-l">${label}${hint ? `<small>${hint}</small>` : ''}</span>${control}</label>`;
+  const fact = (label, v) => `<div class="set-row"><span class="set-l">${label}</span><code class="set-v" title="${esc(v)}">&lrm;${esc(v)}&lrm;</code></div>`;
+  const num = (name, v, min, max) => `<input class="set-num" type="number" name="${name}" min="${min}" max="${max}" value="${v}">`;
+  const model = (name, label, v, ph = '') => row(label, '', `<input class="set-in" name="${name}" list="model-names" placeholder="${esc(ph)}" value="${esc(v || '')}" spellcheck="false">`);
   pane.innerHTML = `<header class="pane-head"><div style="flex:1"><h2>Settings</h2>
-      <p class="sub">Saved to <code>${esc(S.config)}</code>. Changes apply at once; a new model, from the next agent started.</p>
-      <p class="sub" id="version">Le Petit Four ${esc(K.kitchen.version || '')}</p>
+      <p class="sub">Saved changes apply at once; a new model, from the next agent started.</p>
       ${K.kitchen.update ? `<p class="sub" id="update-how"><b>${esc(K.kitchen.update.version)} is fresh out of the oven!</b> Run <code>${esc(K.kitchen.update.command)}</code> <button class="btn small" type="button" data-act="copy-update">Copy</button>, then restart the kitchen.</p>` : ''}</div></header>
     <form class="settings" id="settings-form">
-      <fieldset><legend>Kitchen</legend>
-        <dl class="facts">
-          ${K.kitchen.folder ? `<dt>Folder</dt><dd><code>${esc(K.kitchen.repo)}</code></dd>`
-            : `<dt>Repository</dt><dd><code>${esc(K.kitchen.repo)}</code></dd>
-          <dt>Base branch</dt><dd><code>${esc(K.kitchen.base)}</code></dd>`}
-          <dt>Database</dt><dd><code>${esc(S.db)}</code></dd>
-          <dt>Board</dt><dd><code>${esc(S.url)}</code></dd>
-        </dl>
-        <span class="muted small">To cook in another repository, run <code>lpf init &lt;repo&gt;</code> (or <code>lpf init &lt;folder&gt; --folder</code> for a folder of repositories) and restart.</span>
-      </fieldset>
-      <fieldset><legend>Coding agent</legend>
-        <label>The agents run on
-          <select name="harness">${S.harnesses.map((x) => `<option value="${x.id}" ${x.id === S.harness ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
-        <span class="muted small">Running agents keep theirs.</span>
-        <label>Start flags <input name="agent-args" value="${esc(S.agent.args)}" placeholder="none" spellcheck="false"></label>
-        <label>Usage limit looks like <span class="muted small">(a pattern on the agent's screen)</span>
-          <input name="agent-usage" value="${esc(S.agent.usageLimit)}" spellcheck="false"></label>
-        ${JSON.stringify(S.agent) !== JSON.stringify(S.agentDefaults) ? '<span><button class="btn small ghost" type="button" data-act="default-agent">Back to the defaults</button></span>' : ''}
-      </fieldset>
-      <fieldset><legend>Agents</legend>
-        <label>Agents at once, cooking and in review ${num('parallel', K.kitchen.parallel)}</label>
-        <label>Wait before an agent's first message
-          <span class="inline-num"><input type="number" name="startDelay" min="0" max="120" value="${S.startDelay ?? 10}"> seconds after it is ready, for an agent slow to take input</span></label>
-      </fieldset>
-      <fieldset><legend>Ingredients</legend>
-        <span class="muted small">What the cook is told, step by step: files in <code>${esc(K.cookbook.folder)}</code> (git). Ask the chef to change them.</span>
-        ${K.cookbook.ingredients.map((i) => `<details class="ingredient"><summary><b>${esc(i.name)}</b> <span class="muted small">${esc(i.about)}</span></summary><div class="md">${md(i.body || '')}</div></details>`).join('')}
-      </fieldset>
-      <fieldset><legend>Models</legend>
-        <datalist id="model-names">${S.modelNames.map((m) => `<option value="${esc(m)}">`).join('')}</datalist>
-        <div class="grid">
-          <label>Simple tickets <input name="grade-simple" list="model-names" value="${esc(S.grades.simple)}"></label>
-          <label>Classic tickets <input name="grade-classic" list="model-names" value="${esc(S.grades.classic)}"></label>
-          <label>Exquisite tickets <input name="grade-exquisite" list="model-names" value="${esc(S.grades.exquisite)}"></label>
-          ${STAFF.map(([id, who]) => `<label>${esc(who)} <input name="model-${id}" list="model-names" placeholder="${esc(S.harnessName)}'s default" value="${esc(S.models[id] || '')}"></label>`).join('')}
+      <section class="set"><h3>Kitchen</h3>
+        <div class="set-card">${K.kitchen.folder ? fact('Folder', K.kitchen.repo) : fact('Repository', K.kitchen.repo) + fact('Base branch', K.kitchen.base)}</div>
+        <p class="set-hint">To cook elsewhere, run <code>lpf init &lt;repo&gt;</code> and restart.</p>
+      </section>
+      <section class="set"><h3>Agents</h3>
+        <div class="set-card">
+          ${row('Coding agent', 'Running agents keep theirs', `<select name="harness">${S.harnesses.map((x) => `<option value="${x.id}" ${x.id === S.harness ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`)}
+          ${row('At once', 'Cooking and in review', num('parallel', K.kitchen.parallel, 1, 12))}
+          ${row('First message after', 'Seconds, for an agent slow to take input', num('startDelay', S.startDelay ?? 10, 0, 120))}
         </div>
-        <span class="muted small">${esc(S.modelHint)}. A ticket's grade picks its agent's model.</span>
-      </fieldset>
+      </section>
+      <section class="set"><h3>Models</h3>
+        <datalist id="model-names">${S.modelNames.map((m) => `<option value="${esc(m)}">`).join('')}</datalist>
+        <div class="set-card">
+          ${model('grade-simple', 'Simple', S.grades.simple)}
+          ${model('grade-classic', 'Classic', S.grades.classic)}
+          ${model('grade-exquisite', 'Exquisite', S.grades.exquisite)}
+          ${STAFF.map(([id, who]) => model(`model-${id}`, esc(who), S.models[id], `${S.harnessName}'s default`)).join('')}
+        </div>
+        <p class="set-hint">${esc(S.modelHint)}. A ticket's grade picks its agent's model.</p>
+      </section>
+      <details class="set adv"><summary><h3>Advanced</h3></summary>
+        <div class="set-card">
+          ${row('Start flags', '', `<input class="set-in mono" name="agent-args" value="${esc(S.agent.args)}" placeholder="none" spellcheck="false">`)}
+          ${row('Usage limit looks like', "A pattern on the agent's screen", `<input class="set-in mono" name="agent-usage" value="${esc(S.agent.usageLimit)}" spellcheck="false">`)}
+        </div>
+        ${JSON.stringify(S.agent) !== JSON.stringify(S.agentDefaults) ? '<p class="set-hint"><button class="btn small ghost" type="button" data-act="default-agent">Back to the defaults</button></p>' : ''}
+      </details>
       <div class="actions"><button class="btn primary" type="submit">Save</button></div>
-    </form>`;
+    </form>
+    <section class="set settings-more"><h3>Ingredients</h3>
+      <div class="set-card">${K.cookbook.ingredients.map(ingredientHtml).join('')}${ingredientHtml(null)}</div>
+      <p class="set-hint">What the cook is told, step by step, for each ingredient ticked on an order. Every change is kept in the kitchen's git history.</p>
+    </section>
+    <div class="settings-more">
+      <footer class="set-about">
+        <span id="version">Le Petit Four ${esc(K.kitchen.version || '')}</span>
+        <dl><dt>Settings</dt><dd title="${esc(S.config)}">&lrm;${esc(S.config)}&lrm;</dd><dt>Database</dt><dd title="${esc(S.db)}">&lrm;${esc(S.db)}&lrm;</dd><dt>Ingredients</dt><dd title="${esc(K.cookbook.folder)}">&lrm;${esc(K.cookbook.folder)}&lrm;</dd><dt>Board</dt><dd>${esc(S.url)}</dd></dl>
+      </footer>
+    </div>`;
   for (const [name, value] of changed) $('#settings-form').elements[name].value = value;
 }
+
+// The ingredients, each opening into its editor; the last row makes a new one.
+// Open ones stay open, and one being edited is not drawn over, as the board updates.
+const ingOpen = new Set();
+const NEW_ING = '+new';
+function ingredientHtml(i) {
+  const id = i ? i.id : NEW_ING;
+  const v = i || { name: '', about: '', tasting: '', body: '' };
+  return `<details class="ingredient${i ? '' : ' new'}" data-ing="${esc(id)}" ${ingOpen.has(id) ? 'open' : ''}>
+    <summary>${i ? `<b>${esc(i.name)}</b><span>${esc(i.about)}</span>` : '<span class="add">+ New ingredient</span>'}</summary>
+    <form class="ing-edit" data-ing="${esc(id)}">
+      <div class="ing-grid">
+        <label>Name <input name="name" value="${esc(v.name)}" placeholder="Run the tests" required></label>
+        <label>In a few words <input name="about" value="${esc(v.about)}" placeholder="shown beside it on an order"></label>
+      </div>
+      <label>What the cook is told
+        <textarea name="body" rows="${Math.min(12, Math.max(3, (v.body.match(/\n/g) || []).length + 2))}" spellcheck="false" placeholder="Run the whole test suite before you say it is ready.">${esc(v.body)}</textarea>
+        <small>Markdown. Filled in for each ticket: <code>{ticket}</code> <code>{branch}</code> <code>{base}</code> <code>{from}</code> <code>{worktree}</code></small></label>
+      <label>Your part, once it is ready <input name="tasting" value="${esc(v.tasting)}" placeholder="Read the report">
+        <small>Shown on the pass ("needs you: review the PR"), and the cook writes its report for it.</small></label>
+      <div class="ing-acts">
+        ${i ? `<button class="btn small ghost danger" type="button" data-act="delete-ingredient" data-id="${esc(id)}">Delete</button>` : ''}
+        <span style="flex:1"></span>
+        <button class="btn small ghost" type="button" data-act="cancel-ingredient" data-id="${esc(id)}">Cancel</button>
+        <button class="btn small primary" type="submit">${i ? 'Save' : 'Add'}<kbd class="k">⌘↵</kbd></button>
+      </div>
+    </form>
+  </details>`;
+}
+document.addEventListener('toggle', (e) => {
+  const d = e.target.closest?.('details[data-ing]');
+  if (!d) return;
+  if (d.open) { ingOpen.add(d.dataset.ing); d.querySelector('input[name=name]')?.[d.classList.contains('new') ? 'focus' : 'blur'](); }
+  else ingOpen.delete(d.dataset.ing);
+}, true);
+document.addEventListener('input', (e) => { const f = e.target.closest?.('.ing-edit'); if (f) f.dataset.dirty = '1'; });
+document.addEventListener('keydown', (e) => {
+  const f = e.target.closest?.('.ing-edit');
+  if (f && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); f.requestSubmit(); }
+  if (f && e.key === 'Escape') { e.preventDefault(); closeIngredient(f.dataset.ing); }
+});
+function closeIngredient(id) {
+  ingOpen.delete(id);
+  const f = document.querySelector(`.ing-edit[data-ing="${CSS.escape(id)}"]`);
+  if (f) { delete f.dataset.dirty; f.reset(); f.closest('details').open = false; }
+  renderSettings();
+}
+document.addEventListener('submit', async (e) => {
+  const f = e.target.closest('.ing-edit');
+  if (!f) return;
+  e.preventDefault();
+  const id = f.dataset.ing;
+  const v = (n) => f.elements[n].value;
+  const saved = await post('/api/ingredients', { id: id === NEW_ING ? undefined : id, name: v('name'), about: v('about'), tasting: v('tasting'), body: v('body') });
+  delete f.dataset.dirty;
+  ingOpen.delete(id);
+  document.activeElement?.blur();
+  toast(id === NEW_ING ? `${saved.name} is in the kitchen` : `${saved.name} saved`);
+  K.cookbook.ingredients = id === NEW_ING ? [...K.cookbook.ingredients, saved] : K.cookbook.ingredients.map((x) => (x.id === id ? saved : x));
+  renderSettings();
+});
 
 document.addEventListener('submit', async (e) => {
   const f = e.target.closest('#settings-form');
@@ -1179,6 +1243,17 @@ document.addEventListener('click', async (e) => {
     if (A === 'copy-id') { await navigator.clipboard?.writeText(id).catch(() => {}); return toast(`Copied ${id}`); }
     if (A === 'more-group') { +act.dataset.n ? extra.set(id, +act.dataset.n) : extra.delete(id); return render(); }
     if (A === 'toggle-group') { opened.has(id) ? opened.delete(id) : opened.add(id); return render(); }
+    if (A === 'cancel-ingredient') return closeIngredient(act.dataset.id);
+    if (A === 'delete-ingredient') {
+      const i = K.cookbook.ingredients.find((x) => x.id === act.dataset.id);
+      if (!confirm(`Delete the ingredient “${i?.name || act.dataset.id}”? Orders that have it are cooked without it. (It stays in the kitchen's git history.)`)) return;
+      await post('/api/ingredients/delete', { id: act.dataset.id });
+      ingOpen.delete(act.dataset.id);
+      K.cookbook.ingredients = K.cookbook.ingredients.filter((x) => x.id !== act.dataset.id);
+      const f = document.querySelector(`.ing-edit[data-ing="${CSS.escape(act.dataset.id)}"]`); if (f) delete f.dataset.dirty;
+      renderSettings();
+      return toast(`${i?.name || 'It'} is gone`);
+    }
     if (A === 'default-agent') {
       const f = $('#settings-form').elements, d = K.settings.agentDefaults;
       f['agent-args'].value = d.args; f['agent-usage'].value = d.usageLimit;

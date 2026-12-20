@@ -5,6 +5,7 @@ import { test, describe, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { startKitchen, ticketAt, until } from './support/kitchen.mjs';
 
 let k;
@@ -630,5 +631,32 @@ describe('changes from the PRs, in a folder of repositories', () => {
     const d = await done(['https://github.com/acme/gone/pull/1']);
     assert.equal(d.files, undefined);
     assert.equal(d.diff, undefined);
+  });
+});
+
+describe('ingredients, edited on the board', () => {
+  test('one is changed, one added, one deleted: each a commit, what else its file says kept', async () => {
+    const before = (await k.state()).cookbook;
+    const pr = before.ingredients.find((i) => i.id === 'pr');
+    const r = await k.post('/api/ingredients', { id: 'pr', name: 'Draft PR', about: pr.about, tasting: 'Review the PR', body: 'Open a draft PR.\nLink the ticket.' });
+    assert.equal(r.status, 200);
+    let book = (await k.state()).cookbook;
+    const changed = book.ingredients.find((i) => i.id === 'pr');
+    assert.equal(changed.body, 'Open a draft PR.\nLink the ticket.');
+    assert.match(fs.readFileSync(path.join(book.folder, 'ingredients', 'pr.md'), 'utf8'), /^order: 50$/m, 'its order is kept');
+
+    const added = (await k.post('/api/ingredients', { name: 'Run the tests', body: 'Run them on {branch}.' })).body;
+    assert.equal(added.id, 'run-the-tests');
+    book = (await k.state()).cookbook;
+    assert.equal(book.ingredients.at(-1).id, 'run-the-tests', 'a new one comes last');
+
+    assert.equal((await k.post('/api/ingredients', { name: '  ' })).status, 400);
+    assert.equal((await k.post('/api/ingredients', { id: '../x', name: 'x' })).status, 404);
+
+    await k.post('/api/ingredients/delete', { id: 'run-the-tests' });
+    assert.ok(!(await k.state()).cookbook.ingredients.some((i) => i.id === 'run-the-tests'));
+    const log = execFileSync('git', ['-C', book.folder, 'log', '--format=%s']).toString();
+    assert.match(log, /Removed ingredient: Run the tests\nNew ingredient: Run the tests\nChanged: Draft PR/);
+    await k.post('/api/ingredients', { id: 'pr', name: pr.name, about: pr.about, tasting: pr.tasting, body: pr.body });
   });
 });
