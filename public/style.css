@@ -170,7 +170,13 @@ code { font: 12px var(--mono); background: var(--steel); padding: 1px 5px; borde
 .drawer > header { padding: 16px 20px 0; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
 .drawer > header .tabs { flex-basis: 100%; border-bottom: 0; margin: 2px 0 -1px -12px; }
 .drawer > header h2 { font-size: 20px; }
-.drawer .head-title { flex: 1; }
+/* First line: where it stands, what can be done, the close button. Under it the title, the
+   whole width: two lines, the rest on "Show all" (and then it scrolls, if it must). */
+.drawer > header { flex: none; }
+.drawer .head-status { flex: 1; min-width: 0; align-self: center; }
+.drawer .head-title { flex: 0 0 calc(100% + 32px); min-width: 0; }
+.drawer > header h2 { overflow-wrap: anywhere; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.drawer > header .all h2 { display: block; max-height: 35vh; overflow-y: auto; }
 /* No padding on top: a header that sticks (a file's, in Changes) sticks right at the edge, with nothing showing above it. */
 .drawer .body { padding: 0 20px 40px; overflow-y: auto; scrollbar-gutter: stable; display: flex; flex-direction: column; gap: 18px; }
 .drawer .body > :first-child { margin-top: 16px; }
@@ -460,7 +466,7 @@ details.ingredient .md { padding: 6px 0 2px 16px; color: var(--ink); }
 .comment-pop.inline { position: static; width: auto; margin: 6px 10px 8px 94px; padding: 0; border: 0; background: none; box-shadow: none; font: 13px/1.45 var(--sans); }
 .comment-pop.inline .what { display: none; } /* it sits under its line: no need to name it */
 .comment-pop[hidden], .sel-comment[hidden] { display: none; }
-.comment-pop textarea { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: #fff; resize: vertical; }
+.comment-pop textarea { max-height: 40vh; font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: #fff; resize: vertical; }
 .comment-pop .open-pic { margin-right: auto; align-self: center; }
 .sel-comment { position: fixed; z-index: 40; box-shadow: 0 4px 14px rgba(80, 60, 30, .2); }
 #send-back-list ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; max-height: 260px; overflow: auto; }
@@ -528,7 +534,7 @@ a.tid { text-decoration: none; } a.tid:hover { text-decoration: underline; }
 .lines tr.timer .t-what { color: var(--muted); margin-right: 8px; }
 .lines tr.timer .t-next { color: var(--ink); white-space: nowrap; }
 .lines tr.timer .t-next .ico { color: var(--copper); }
-.lines tr.timer .t-missed { color: var(--tomato); white-space: nowrap; }
+:is(.lines tr.timer, .timer-runs) .t-missed { color: var(--tomato); white-space: nowrap; }
 .lines tr.timer .t-missed s { color: var(--muted); text-decoration-thickness: 1.5px; }
 .lines tr.timer.late .title { color: var(--muted); }
 .run-now { all: unset; display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px 2px 7px; border-radius: 999px; font-size: 12px;
@@ -545,7 +551,7 @@ a.tid { text-decoration: none; } a.tid:hover { text-decoration: underline; }
 .prep-foot [data-act=toggle-group] { color: var(--muted); }
 .msg-acts { flex-direction: column; align-items: stretch; gap: 4px; }
 .ma-row { display: flex; align-items: center; gap: 6px; padding: 4px 0; border-top: 1px solid var(--line); }
-.ma-row .ma-name { flex: 1; color: var(--ink); }
+.ma-row .ma-name { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
 .ma-row .ma-name .ico { color: var(--muted); margin-right: 4px; }
 .t-acts { display: inline-flex; gap: 4px; white-space: nowrap; margin-right: 10px; vertical-align: middle; }
 /* the time in a column of its own width, so Run before it stands in line */
@@ -641,6 +647,35 @@ button.link:hover { text-decoration: underline; }
    form ends. */
 #ticket-form .mentions.float { bottom: auto; top: calc(100% + 4px); left: 0; right: 0; }
 #new-ticket { overflow: visible; } /* the # list may reach past its foot */
+#form-title { overflow-wrap: anywhere; max-height: 2.9em; overflow-y: auto; flex: none; }
+/* A window too low for the whole form: it scrolls, its buttons always in sight. */
+#new-ticket.tight { max-height: calc(100dvh - 12px - var(--top, 12px)); overflow-y: auto; padding-bottom: 0; }
+#new-ticket.tight .wiz-foot { position: sticky; bottom: 0; z-index: 2; background: var(--paper); padding-bottom: 14px; }
+/* A timer's last runs: a column beside its form, so they take no height from it; in a
+   narrow window, under it. */
+.timer-runs h3 { font-size: 14px; margin-bottom: 8px; }
+.timer-runs p { margin: 0; }
+.timer-runs ul { list-style: none; margin: 0; padding: 0; }
+.timer-runs li + li { border-top: 1px solid var(--line); }
+.timer-runs li > a, .timer-runs li:not(:has(> a)) { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 1px 9px; align-items: center; padding: 7px 6px; font-size: 12.5px; color: var(--ink); text-decoration: none; }
+.timer-runs li > a { border-radius: 6px; }
+.timer-runs li > a:hover { background: var(--paper); }
+.timer-runs a b { color: var(--copper); }
+.timer-runs b { overflow-wrap: anywhere; font-weight: 600; }
+.timer-runs :is(.st, .at) { grid-column: 2; font-size: 12px; color: var(--muted); }
+/* Under the form: the same panel, edge to edge. */
+@media (max-width: 900px) {
+  .timer-runs { margin: 2px -24px -12px; padding: 14px 24px; background: var(--wall); border-top: 1px solid var(--line); }
+}
+@media (max-width: 640px) {
+  .timer-runs { margin: 2px -16px -14px; padding: 14px 16px; flex: 1 0 auto; }
+}
+@media (min-width: 901px) {
+  #new-ticket.with-runs { width: 860px; }
+  .with-runs #ticket-form { position: relative; padding-right: 254px; }
+  .with-runs .timer-runs { position: absolute; top: -22px; right: -24px; bottom: -18px; width: 244px; padding: 24px 16px 12px; overflow-y: auto; background: var(--wall); border-left: 1px solid var(--line); border-radius: 0 13px 13px 0; }
+  .with-runs.tight .timer-runs { bottom: 0; }
+}
 
 /* The sidebar's first thing: a new order (N), the most done. A menu item like the
    others, only its plus in copper. */
@@ -683,6 +718,8 @@ button.link:hover { text-decoration: underline; }
   .drawer.docked > header { padding: 8px 16px 0; gap: 6px 8px; }
   .docked .head-acts { order: -1; flex-basis: 100%; min-height: 40px; margin: 0; padding-left: 84px; flex-wrap: wrap; justify-content: flex-end; }
   .docked .head-title { flex-basis: 100%; }
+  .docked .head-status { order: 1; flex-basis: 100%; }
+  .docked > header .tabs { order: 2; }
   table.lines col.c-status { width: 190px; }
 }
 
@@ -727,6 +764,8 @@ button.link:hover { text-decoration: underline; }
   .drawer > header, .drawer.docked > header { padding: 8px 14px 0; gap: 6px 8px; }
   .drawer .head-acts { order: -1; flex-basis: 100%; min-height: 40px; margin: 0; padding-left: 76px; flex-wrap: wrap; justify-content: flex-end; }
   .drawer .head-title { flex-basis: 100%; }
+  .drawer .head-status { order: 1; flex-basis: 100%; }
+  .drawer > header .tabs { order: 2; }
   .drawer > header h2 { font-size: 18px; line-height: 1.25; }
   .drawer .body { padding: 0 14px 28px; }
   .drawer .actions .btn { flex: 1; }
