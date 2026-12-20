@@ -102,6 +102,8 @@ function toast(text) {
   toast.timer = setTimeout(() => (t.hidden = true), 3500);
 }
 
+// "4m ago", but "just now".
+const agoText = (iso) => (ago(iso) === 'just now' ? 'just now' : `${ago(iso)} ago`);
 const ago = (iso) => {
   if (!iso) return '';
   const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
@@ -168,11 +170,10 @@ function statusOf(t) {
   if (t.needs?.kind === 'error') return needs('could not start');
   // "Review the PR" reads "review the PR": only its first letter goes small.
   if (t.station === 'tasting') return needs(t.tasting ? t.tasting[0].toLowerCase() + t.tasting.slice(1) : 'review');
+  // Done is done, even while its agent is still being closed.
+  if (t.station === 'served') return { dot: 'idle', text: `done · ${agoText(t.servedAt)}` };
   const a = t.agent;
-  if (!a) {
-    if (t.station === 'served') return { dot: 'idle', text: `done · ${ago(t.servedAt)} ago` };
-    return { dot: '', text: 'queued' };
-  }
+  if (!a) return { dot: '', text: 'queued' };
   if (a.paused) return needs('usage limit');
   if (a.status === 'gone') return needs('agent gone');
   if (a.idleNoReport) return needs(`${a.status === 'blocked' ? 'at a prompt' : 'idle'} ${ago(a.idleSince || a.startedAt)}`);
@@ -413,7 +414,7 @@ function fullHtml(t, d) {
   // The order and its notes, one list: the order first, as the patron wrote it,
   // then every note after it; what came of it (branch, PR, follow-ups) below.
   const noteLi = (by, text, html = false) => `<li><div class="by">${by}</div><div class="text${html ? ' md' : ''}">${html ? text : esc(text)}</div></li>`;
-  const when = (iso) => (ago(iso) === 'just now' ? 'just now' : `${ago(iso)} ago`);
+  const when = agoText;
   const orderHtml = `<ul class="notes">${t.body ? noteLi(`${linkOrders(esc(who(t.by || 'patron')))} · ordered · ${orderedLine(t)} · ${when(t.createdAt)}`, md(linkNamed(t.body)), true) : ''}${t.notes.map((n) => noteLi(`${esc(who(n.by))} · ${esc(n.kind)} · ${when(n.at)}`, n.text)).join('')}</ul>${factsHtml(t, true)}`;
   const nav = (tabs, tab) => `<nav class="tabs">${tabs.map(([k, label]) => `<a class="${k === tab ? 'on' : ''}" href="#/${needsOnly ? 'needs' : 'kitchen'}/${t.id}/${k}" data-tab="${k}" data-id="${t.id}"><span class="lbl" data-label="${label}">${label}</span></a>`).join('')}</nav>`;
   const pick = (tabs, first = tabs[0][0]) => { const tab = tabOf.get(t.id); return tabs.some(([k]) => k === tab) ? tab : first; };
@@ -920,7 +921,9 @@ function renderPass() {
 
 function renderKitchen() {
   const c = (id) => K.state.tasks.filter((t) => t.station === id).length;
-  const working = K.state.tasks.filter((t) => t.agent?.status === 'working').length;
+  // As the rows say it: an agent on its order, not waiting on the patron.
+  const isWorking = (t) => statusOf(t).dot === 'working';
+  const working = K.state.tasks.filter(isWorking).length;
   const paused = K.state.tasks.filter((t) => t.agent?.paused).length;
   const missed = K.schedules.filter((x) => x.missed).length;
   const needs = asks().length + missed;
@@ -936,7 +939,7 @@ function renderKitchen() {
   // Filtered to what needs the patron: with nothing, the quiet "up to date" page.
   const ids = (f) => new Set(K.state.tasks.filter(f).map((t) => t.id));
   const only = needsOnly || showOnly === 'needs' ? new Set(asks().map((a) => a.t.id))
-    : showOnly === 'working' ? ids((t) => t.agent?.status === 'working')
+    : showOnly === 'working' ? ids(isWorking)
     : showOnly === 'queued' ? ids((t) => t.station === 'tickets')
     : showOnly === 'done' ? ids((t) => t.station === 'served')
     : showOnly ? new Set() : null;
