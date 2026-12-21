@@ -478,6 +478,22 @@ describe('settings', () => {
     assert.equal((await cooking(t.id)).agent.model, 'claude-haiku-5-5');
     await k.post('/api/settings', { grades: { simple: 'haiku' } });
   });
+  test('an effort per grade and for the chef: kept per harness, given to the agent', async () => {
+    assert.equal((await k.post('/api/settings', { efforts: { simple: 'very high!' } })).status, 400);
+    const r = await k.post('/api/settings', { efforts: { simple: 'high', classic: '', chef: 'max', sommelier: 'low' } });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body.efforts, { simple: 'high', chef: 'max' });
+    assert.deepEqual(config().efforts, { claude: { simple: 'high', chef: 'max' } });
+    assert.ok(r.body.effortNames.includes('xhigh'));
+    assert.deepEqual((await k.state()).kitchen.efforts, { simple: 'high', chef: 'max' });
+    const t = await order('thinking hard');
+    const c = await cooking(t.id);
+    assert.equal(c.agent.effort, 'high');
+    const start = k.called('agent', 'start', c.agent.name)[0];
+    assert.deepEqual(start.slice(start.indexOf('--model')), ['--model', 'haiku', '--effort', 'high']);
+    await k.post('/api/settings', { efforts: { simple: '', chef: '' } });
+    assert.deepEqual(config().efforts, { claude: {} });
+  });
   test("the chef's model", async () => {
     const r = await k.post('/api/settings', { models: { chef: 'opus', sommelier: 'x' } });
     assert.deepEqual(r.body.models, { chef: 'opus' });
@@ -498,10 +514,13 @@ describe('settings', () => {
     assert.equal(r.status, 200);
     assert.equal(r.body.harness, 'opencode');
     assert.match(r.body.grades.simple, /^anthropic\//);
+    await k.post('/api/settings', { efforts: { simple: 'high' } });
     const t = await order('on opencode');
     const c = await cooking(t.id);
     assert.equal(c.agent.harness, 'opencode');
     const start = k.called('agent', 'start', c.agent.name)[0];
+    assert.match(start[start.indexOf('--model') + 1], /^anthropic\/.+#high$/, "opencode's effort is the model's variant");
+    await k.post('/api/settings', { efforts: { simple: '' } });
     assert.equal(start[start.indexOf('--kind') + 1], 'opencode');
     // opencode is given its brief itself, not a file to read.
     assert.match(prompts(c.agent.name)[0], /on opencode/);

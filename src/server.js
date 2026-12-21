@@ -61,7 +61,7 @@ export async function serve() {
     cookbook: (({ ingredients, folder }) => ({ folder,
       ingredients: ingredients.map(({ id, name, about, tasting, body }) => ({ id, name, about, tasting, body })) }))(cookbook()),
     settings: { ...k.settings(), db: DB, config: CONFIG, url: `http://127.0.0.1:${PORT}` },
-    kitchen: { repo: cfg.repo, folder: !!cfg.folder, name: path.basename(cfg.repo), base: cfg.base, parallel: k.cfg.parallel, capacity: { stove: k.cfg.parallel }, burners: k.burners(), grades: k.grades(), harness: k.h.name, patron: k.patron, chef: k.cfg.chef !== false, version: VERSION, update: updates.latest && { version: updates.latest, command: UPDATE } },
+    kitchen: { repo: cfg.repo, folder: !!cfg.folder, name: path.basename(cfg.repo), base: cfg.base, parallel: k.cfg.parallel, capacity: { stove: k.cfg.parallel }, burners: k.burners(), grades: k.grades(), efforts: k.efforts(), harness: k.h.name, patron: k.patron, chef: k.cfg.chef !== false, version: VERSION, update: updates.latest && { version: updates.latest, command: UPDATE } },
   });
 
   const routes = {

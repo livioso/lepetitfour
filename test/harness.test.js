@@ -59,3 +59,10 @@ test('startArgs: the harness flags, then the model', () => {
   assert.deepEqual(startArgs(harness('opencode'), 'anthropic/x'), ['--model', 'anthropic/x']);
   assert.deepEqual(startArgs(harness('claude')), ['--permission-mode', 'auto'], 'no model, no flag');
 });
+
+test('startArgs: the effort, as each coding agent takes it', () => {
+  assert.deepEqual(startArgs(harness('claude'), 'opus', 'high'), ['--permission-mode', 'auto', '--model', 'opus', '--effort', 'high']);
+  assert.deepEqual(startArgs(harness('claude'), '', 'max'), ['--permission-mode', 'auto', '--effort', 'max'], 'an effort with no model');
+  assert.deepEqual(startArgs(harness('opencode'), 'anthropic/x', 'high'), ['--model', 'anthropic/x#high'], "opencode: the model's variant");
+  assert.deepEqual(startArgs(harness('opencode'), '', 'high'), [], 'opencode: no model, nothing to put the effort on');
+});
