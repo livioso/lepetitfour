@@ -514,13 +514,24 @@ describe('settings', () => {
     assert.equal(r.status, 200);
     assert.equal(r.body.harness, 'opencode');
     assert.match(r.body.grades.simple, /^anthropic\//);
-    await k.post('/api/settings', { efforts: { simple: 'high' } });
+    // An effort saved for opencode's grades (as #20's Settings let one be) is not put on its model.
+    await k.post('/api/settings', { efforts: { simple: 'high', exquisite: 'max' } });
     const t = await order('on opencode');
     const c = await cooking(t.id);
     assert.equal(c.agent.harness, 'opencode');
     const start = k.called('agent', 'start', c.agent.name)[0];
-    assert.match(start[start.indexOf('--model') + 1], /^anthropic\/.+#high$/, "opencode's effort is the model's variant");
-    await k.post('/api/settings', { efforts: { simple: '' } });
+    // Each grade its own model, as it is: opencode 1 skips one it does not know (model#high).
+    assert.equal(start[start.indexOf('--model') + 1], r.body.grades.simple);
+    assert.equal(c.agent.model, r.body.grades.simple);
+    assert.equal(c.agent.effort, undefined, 'opencode takes no effort');
+    assert.deepEqual(r.body.effortNames, []);
+    // The bug this guards: every grade spawned on the same model.
+    const t2 = await order('on opencode, exquisite', { grade: 'exquisite' });
+    const c2 = await cooking(t2.id);
+    const start2 = k.called('agent', 'start', c2.agent.name)[0];
+    assert.equal(start2[start2.indexOf('--model') + 1], r.body.grades.exquisite);
+    assert.notEqual(r.body.grades.exquisite, r.body.grades.simple);
+    assert.equal(c2.agent.model, r.body.grades.exquisite);
     assert.equal(start[start.indexOf('--kind') + 1], 'opencode');
     // opencode is given its brief itself, not a file to read.
     assert.match(prompts(c.agent.name)[0], /on opencode/);

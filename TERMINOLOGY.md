@@ -18,7 +18,7 @@ One concept, one word. Use these words in code comments, the board, the CLI, the
 |---|---|---|
 | **Ticket** | One piece of work, with an id like `order-3fa1c`. The board's button says *New order*, and the patron may say "order": it is the same thing (see Gaps) | task (the code's table is `tasks`: an id, not a word), job, issue |
 | **Grade** | How fine it is cooked, so which model: **simple**, **classic**, **exquisite** | tier, size, model (the model is what a grade picks) |
-| **Effort** | How hard a model thinks: **low** to **max**, set per grade and for the chef in Settings. Claude Code takes it as `--effort`, opencode as the model's variant (`model#high`). Empty is the coding agent's default | thinking level, reasoning, variant (opencode's word) |
+| **Effort** | How hard a model thinks: **low** to **max**, set per grade and for the chef in Settings. Claude Code takes it as `--effort`; opencode takes none (a model's variant, `model#high`, is for `opencode run` only). Empty is the coding agent's default | thinking level, reasoning, variant (opencode's word) |
 | **Ingredient** | One step a cook is told, a Markdown file in `~/.lepetitfour/kitchen/ingredients/` (Worktree, Draft PR, Research…). A ticket has none or several | recipe (removed), template, step |
 | **Brief** | The file a cook or the chef reads first: what to do and how to report. Written by `src/briefs.js` | prompt, instructions |
 | **Placeholder** | A `{word}` in an ingredient that the brief fills in: `{branch}` `{base}` `{from}` `{ticket}` `{worktree}` `{tasting}` | variable |
