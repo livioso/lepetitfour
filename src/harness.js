@@ -13,8 +13,11 @@ export const HARNESSES = {
     kind: 'claude',
     args: ['--permission-mode', 'auto'],
     env: {},
-    modelArgs: (m) => ['--model', m],
+    // The effort (how hard the model thinks) is a flag of its own.
+    modelArgs: (m, effort) => [...(m ? ['--model', m] : []), ...(effort ? ['--effort', effort] : [])],
     grades: { simple: 'haiku', classic: 'sonnet', exquisite: 'opus' },
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    effortHint: 'low, medium, high, xhigh or max',
     models: ['opus', 'sonnet', 'haiku'],
     modelHint: 'opus, sonnet, haiku, or a full model id',
     usageLimit: /usage limit reached|hit your .{0,20}limit/i,
@@ -32,10 +35,15 @@ export const HARNESSES = {
     // permissions are the person's own opencode setup.
     args: [],
     env: {},
-    modelArgs: (m) => ['--model', m],
+    // The effort is the model's variant, after a #: anthropic/claude-opus-5-5#high.
+    // It needs a model: without one there is nothing to put it on.
+    modelArgs: (m, effort) => (m ? ['--model', effort ? `${m}#${effort}` : m] : []),
     grades: { simple: 'anthropic/claude-haiku-5-5', classic: 'anthropic/claude-sonnet-5-5', exquisite: 'anthropic/claude-opus-5-5' },
     models: ['anthropic/claude-opus-5-5', 'anthropic/claude-sonnet-5-5', 'anthropic/claude-haiku-5-5'],
     modelHint: 'provider/model, as opencode names it (opencode models lists them)',
+    // The variants a model has depend on the model: these are the common ones.
+    efforts: ['low', 'medium', 'high', 'max'],
+    effortHint: "the model's variant: low, medium, high or max, as the model has them",
     // A provider's limit shows as an error in the session.
     usageLimit: /rate limit|usage limit|quota exceeded|too many requests|\b429\b/i,
     // The brief is sent as the first message, not read from a file: the file
@@ -62,4 +70,5 @@ export function harness(id = 'claude', overrides = {}) {
   return h;
 }
 
-export const startArgs = (h, model) => [...h.args, ...(model ? h.modelArgs(model) : [])];
+// The flags an agent starts with: the harness's own, then its model and effort.
+export const startArgs = (h, model, effort) => [...h.args, ...h.modelArgs(model || '', effort || '')];

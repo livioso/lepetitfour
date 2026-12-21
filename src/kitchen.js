@@ -165,6 +165,18 @@ export class Kitchen {
       }
       next.models = { ...this.cfg.models, [this.h.id]: mine };
     }
+    // An effort per grade and for the chef, kept per harness like the models.
+    // Empty is the harness's own default: no flag at all.
+    if (b.efforts && !switching) {
+      const mine = {};
+      for (const [key, e] of Object.entries(b.efforts)) {
+        if (!GRADES.includes(key) && !CREW.some((c) => c.id === key)) continue;
+        const v = String(e || '').trim();
+        if (v && !/^[\w-]+$/.test(v)) throw bad(`"${v}" is not an effort`);
+        if (v) mine[key] = v;
+      }
+      next.efforts = { ...this.cfg.efforts, [this.h.id]: mine };
+    }
     saveConfig({ ...loadConfig(), ...next });
     Object.assign(this.cfg, next);
     if (switching) {
@@ -181,9 +193,9 @@ export class Kitchen {
 
   settings() {
     const h = this.h;
-    return { parallel: this.cfg.parallel, startDelay: this.cfg.startDelay ?? 10, grades: this.grades(), models: this.cfg.models[h.id] || {},
+    return { parallel: this.cfg.parallel, startDelay: this.cfg.startDelay ?? 10, grades: this.grades(), models: this.cfg.models[h.id] || {}, efforts: this.efforts(),
       harness: h.id, harnessName: h.name, harnesses: Object.entries(HARNESSES).map(([id, x]) => ({ id, name: x.name })),
-      modelNames: h.models, modelHint: h.modelHint,
+      modelNames: h.models, modelHint: h.modelHint, effortNames: h.efforts, effortHint: h.effortHint,
       agent: this.agentOptions(h), agentDefaults: this.agentOptions(HARNESSES[h.id]) };
   }
 
@@ -196,6 +208,8 @@ export class Kitchen {
   get h() { return harness(this.cfg.harness, this.cfg.harnesses); }
   hOf(holder) { return harness(holder?.harness || 'claude', this.cfg.harnesses); }
   grades() { return { ...this.h.grades, ...this.cfg.grades[this.h.id] }; }
+  // How hard each grade's model (and the chef's) thinks; none set is the harness's default.
+  efforts() { return { ...this.cfg.efforts?.[this.h.id] }; }
   say(holder, text) { return H.prompt(holder.name, text, this.hOf(holder)); }
   tasks(station) { return this.s.tasks.filter((t) => t.station === station); }
 
@@ -485,16 +499,17 @@ export class Kitchen {
     const name = `lpf-${t.id}-${t.runs}-${Date.now().toString(36).slice(-4)}`;
     const h = this.h;
     const model = this.grades()[t.grade || 'simple'];
+    const effort = this.efforts()[t.grade || 'simple'] || null;
     const env = agentEnv({ ...h.env, LPF_TICKET: t.id });
     // In a folder, each agent has a herdr workspace of its own there, closed when it stops.
     const label = `${t.id} ${t.title}`.slice(0, 40);
     const tab = await H.createWorkspace({ cwd: this.cfg.repo, label, env });
-    t.agent = { name, tab: tab.tab, pane: tab.pane, workspace: tab.workspace, harness: h.id, model, startedAt: now(), status: 'starting' };
-    this.store.save(`a line cook takes ${t.id} (${model})`);
+    t.agent = { name, tab: tab.tab, pane: tab.pane, workspace: tab.workspace, harness: h.id, model, ...(effort ? { effort } : {}), startedAt: now(), status: 'starting' };
+    this.store.save(`a line cook takes ${t.id} (${model}${effort ? `, ${effort} effort` : ''})`);
     const brief = path.join(HOME, 'briefs', `${name}.md`);
     const text = stoveBrief(t, this.cfg, this.parentsOf(t), t.worktree ? await this.baseFor(t) : null);
     fs.writeFileSync(brief, text);
-    await H.startAgent({ name, pane: tab.pane, h, wait: this.cfg.startDelay ?? 10, args: startArgs(h, model), firstPrompt: h.briefInline ? text : `Read ${brief} and follow it.` });
+    await H.startAgent({ name, pane: tab.pane, h, wait: this.cfg.startDelay ?? 10, args: startArgs(h, model, effort), firstPrompt: h.briefInline ? text : `Read ${brief} and follow it.` });
     if (t.agent?.name === name) { t.agent.status = 'working'; this.store.save(); }
   }
 
@@ -642,7 +657,7 @@ export class Kitchen {
       const { text, hash } = this.crewBrief(id);
       this.s.crew[id].brief = hash;
       fs.writeFileSync(brief, text);
-      await H.startAgent({ name, pane: ws.pane, h, wait: this.cfg.startDelay ?? 10, args: startArgs(h, this.cfg.models[h.id]?.[id]), firstPrompt: h.briefInline ? text : `Read ${brief} and follow it.` });
+      await H.startAgent({ name, pane: ws.pane, h, wait: this.cfg.startDelay ?? 10, args: startArgs(h, this.cfg.models[h.id]?.[id], this.efforts()[id]), firstPrompt: h.briefInline ? text : `Read ${brief} and follow it.` });
       this.s.crew[id].status = 'working';
       this.store.save();
       return this.s.crew[id];

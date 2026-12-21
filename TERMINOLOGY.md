@@ -18,6 +18,7 @@ One concept, one word. Use these words in code comments, the board, the CLI, the
 |---|---|---|
 | **Ticket** | One piece of work, with an id like `order-3fa1c`. The board's button says *New order*, and the patron may say "order": it is the same thing (see Gaps) | task (the code's table is `tasks`: an id, not a word), job, issue |
 | **Grade** | How fine it is cooked, so which model: **simple**, **classic**, **exquisite** | tier, size, model (the model is what a grade picks) |
+| **Effort** | How hard a model thinks: **low** to **max**, set per grade and for the chef in Settings. Claude Code takes it as `--effort`, opencode as the model's variant (`model#high`). Empty is the coding agent's default | thinking level, reasoning, variant (opencode's word) |
 | **Ingredient** | One step a cook is told, a Markdown file in `~/.lepetitfour/kitchen/ingredients/` (Worktree, Draft PR, Research…). A ticket has none or several | recipe (removed), template, step |
 | **Brief** | The file a cook or the chef reads first: what to do and how to report. Written by `src/briefs.js` | prompt, instructions |
 | **Placeholder** | A `{word}` in an ingredient that the brief fills in: `{branch}` `{base}` `{from}` `{ticket}` `{worktree}` `{tasting}` | variable |
@@ -56,7 +57,7 @@ Three, and only three (`public/app.js`, "Three words"):
 | **The pass** | What needs the patron, first to last: the "needs you" filter of the kitchen | Le passe, inbox |
 | **Kitchen** | Every ticket and timer, by where it is | La cuisine |
 | **Mise en place** | The timers, at the top of the kitchen | Minuteurs, schedule |
-| **Settings** | Agents at a time, the models per grade, the coding agent | Réglages, preferences |
+| **Settings** | Agents at a time, the models and efforts per grade, the coding agent | Réglages, preferences |
 | **Tasting card** | The cook's report, as the patron reads it (agents' word; the board shows it on the ticket) | |
 
 ## Gaps

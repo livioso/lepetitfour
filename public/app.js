@@ -465,13 +465,15 @@ function fullHtml(t, d) {
 const who = (by) => (by === 'commis' ? 'cook' : by);
 const modelName = (m) => String(m || '').split('/').pop().replace(/^[^-]*\./, ''); // us.anthropic.claude-… → claude-…
 const modelTag = (m) => (m ? `<span class="model" title="${esc(m)}">${esc(modelName(m))}</span>` : '');
+const effortTag = (e) => (e ? ` <span class="muted" title="Effort: how hard the model thinks">${esc(e)} effort</span>` : '');
 
 // How it was ordered, in a few words: grade and model, and its ingredients.
 function orderedLine(t) {
   const grade = t.grade || 'simple';
   const model = t.agent?.model || K.kitchen.grades?.[grade] || '';
+  const effort = t.agent ? t.agent.effort : K.kitchen.efforts?.[grade];
   const names = (t.ingredients || []).map((i) => K.cookbook.ingredients.find((x) => x.id === i)?.name || i).join(', ');
-  return [esc(grade) + (model ? ` ${modelTag(model)}` : ''), names ? esc(names) : ''].filter(Boolean).join(' · ');
+  return [esc(grade) + (model ? ` ${modelTag(model)}` : '') + effortTag(effort), names ? esc(names) : ''].filter(Boolean).join(' · ');
 }
 
 // The order at a glance: how it is cooked, by whom, where it went. Short: without
@@ -485,7 +487,7 @@ function factsHtml(t, short = false) {
   const when = (iso) => (iso ? `${new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} <span class="muted">(${ago(iso)}${ago(iso) === 'just now' ? '' : ' ago'})</span>` : '');
   const rows = [
     short ? null : ['Ingredients', t.ingredients?.length ? esc(names(t.ingredients)) : ''],
-    short ? null : ['Grade', `${esc(grade[0].toUpperCase() + grade.slice(1))}${model ? ` <span class="muted">· ${modelTag(model)}</span>` : ''}`],
+    short ? null : ['Grade', `${esc(grade[0].toUpperCase() + grade.slice(1))}${model ? ` <span class="muted">· ${modelTag(model)}</span>` : ''}${effortTag(t.agent ? t.agent.effort : K.kitchen.efforts?.[grade])}`],
     short ? null : ['Ordered', `${when(t.createdAt)}${t.by ? ` by ${linkOrders(esc(who(t.by)))}` : ''}`],
     t.rounds ? ['Sent back', `${t.rounds} time${t.rounds > 1 ? 's' : ''}`] : null,
     t.runs > 1 ? ['Started', `${t.runs} times`] : null,
@@ -638,9 +640,12 @@ function renderSettings() {
   const row = (label, hint, control) => `<label class="set-row"><span class="set-l">${label}${hint ? `<small>${hint}</small>` : ''}</span>${control}</label>`;
   const fact = (label, v) => `<div class="set-row"><span class="set-l">${label}</span><code class="set-v" title="${esc(v)}">&lrm;${esc(v)}&lrm;</code></div>`;
   const num = (name, v, min, max) => `<input class="set-num" type="number" name="${name}" min="${min}" max="${max}" value="${v}">`;
-  const model = (name, label, v, ph = '') => row(label, '', `<input class="set-in" name="${name}" list="model-names" placeholder="${esc(ph)}" value="${esc(v || '')}" spellcheck="false">`);
+  // A model, and beside it how hard it thinks: its effort (empty: the coding agent's default).
+  const model = (name, key, label, v, ph = '') => row(label, '', `<span class="set-pair">
+    <input class="set-in" name="${name}" list="model-names" placeholder="${esc(ph)}" value="${esc(v || '')}" spellcheck="false">
+    <input class="set-in effort" name="effort-${key}" list="effort-names" placeholder="default" value="${esc(S.efforts[key] || '')}" spellcheck="false" aria-label="${label}: effort" title="Effort: how hard the model thinks"></span>`);
   pane.innerHTML = `<header class="pane-head"><div style="flex:1"><h2>Settings</h2>
-      <p class="sub">Saved changes apply at once; a new model, from the next agent started.</p>
+      <p class="sub">Saved changes apply at once; a new model or effort, from the next agent started.</p>
       ${K.kitchen.update ? `<p class="sub" id="update-how"><b>${esc(K.kitchen.update.version)} is fresh out of the oven!</b> Run <code>${esc(K.kitchen.update.command)}</code> <button class="btn small" type="button" data-act="copy-update">Copy</button>, then restart the kitchen.</p>` : ''}</div></header>
     <form class="settings" id="settings-form">
       <section class="set"><h3>Kitchen</h3>
@@ -656,13 +661,15 @@ function renderSettings() {
       </section>
       <section class="set"><h3>Models</h3>
         <datalist id="model-names">${S.modelNames.map((m) => `<option value="${esc(m)}">`).join('')}</datalist>
+        <datalist id="effort-names">${(S.effortNames || []).map((m) => `<option value="${esc(m)}">`).join('')}</datalist>
         <div class="set-card">
-          ${model('grade-simple', 'Simple', S.grades.simple)}
-          ${model('grade-classic', 'Classic', S.grades.classic)}
-          ${model('grade-exquisite', 'Exquisite', S.grades.exquisite)}
-          ${STAFF.map(([id, who]) => model(`model-${id}`, esc(who), S.models[id], `${S.harnessName}'s default`)).join('')}
+          ${model('grade-simple', 'simple', 'Simple', S.grades.simple)}
+          ${model('grade-classic', 'classic', 'Classic', S.grades.classic)}
+          ${model('grade-exquisite', 'exquisite', 'Exquisite', S.grades.exquisite)}
+          ${STAFF.map(([id, who]) => model(`model-${id}`, id, esc(who), S.models[id], `${S.harnessName}'s default`)).join('')}
         </div>
-        <p class="set-hint">${esc(S.modelHint)}. A ticket's grade picks its agent's model.</p>
+        <p class="set-hint">${esc(S.modelHint)}. A ticket's grade picks its agent's model.<br>
+          Beside it, the effort (how hard the model thinks): ${esc(S.effortHint)}. Empty is ${esc(S.harnessName)}'s default.</p>
       </section>
       <details class="set adv"><summary><h3>Advanced</h3></summary>
         <div class="set-card">
@@ -757,6 +764,7 @@ document.addEventListener('submit', async (e) => {
     agent: { args: v('agent-args'), usageLimit: v('agent-usage') },
     parallel: v('parallel'), startDelay: v('startDelay'), grades: { simple: v('grade-simple'), classic: v('grade-classic'), exquisite: v('grade-exquisite') },
     models: Object.fromEntries(STAFF.map(([id]) => [id, v(`model-${id}`)])),
+    efforts: Object.fromEntries(['simple', 'classic', 'exquisite', ...STAFF.map(([id]) => id)].map((k) => [k, v(`effort-${k}`)])),
   });
   document.activeElement?.blur();
   $('#settings-form')?.reset(); // what was typed is saved: nothing to keep over the kitchen's own values
