@@ -643,7 +643,7 @@ function renderSettings() {
   // A model, and beside it how hard it thinks: its effort (empty: the coding agent's default).
   const model = (name, key, label, v, ph = '') => row(label, '', `<span class="set-pair">
     <input class="set-in" name="${name}" list="model-names" placeholder="${esc(ph)}" value="${esc(v || '')}" spellcheck="false">
-    <input class="set-in effort" name="effort-${key}" list="effort-names" placeholder="default" value="${esc(S.efforts[key] || '')}" spellcheck="false" aria-label="${label}: effort" title="Effort: how hard the model thinks"></span>`);
+    <input class="set-in effort" ${S.effortNames.length ? '' : 'hidden'} name="effort-${key}" list="effort-names" placeholder="default" value="${esc(S.efforts[key] || '')}" spellcheck="false" aria-label="${label}: effort" title="Effort: how hard the model thinks"></span>`);
   pane.innerHTML = `<header class="pane-head"><div style="flex:1"><h2>Settings</h2>
       <p class="sub">Saved changes apply at once; a new model or effort, from the next agent started.</p>
       ${K.kitchen.update ? `<p class="sub" id="update-how"><b>${esc(K.kitchen.update.version)} is fresh out of the oven!</b> Run <code>${esc(K.kitchen.update.command)}</code> <button class="btn small" type="button" data-act="copy-update">Copy</button>, then restart the kitchen.</p>` : ''}</div></header>
@@ -668,8 +668,8 @@ function renderSettings() {
           ${model('grade-exquisite', 'exquisite', 'Exquisite', S.grades.exquisite)}
           ${STAFF.map(([id, who]) => model(`model-${id}`, id, esc(who), S.models[id], `${S.harnessName}'s default`)).join('')}
         </div>
-        <p class="set-hint">${esc(S.modelHint)}. A ticket's grade picks its agent's model.<br>
-          Beside it, the effort (how hard the model thinks): ${esc(S.effortHint)}. Empty is ${esc(S.harnessName)}'s default.</p>
+        <p class="set-hint">${esc(S.modelHint)}. A ticket's grade picks its agent's model.${S.effortNames.length ? `<br>
+          Beside it, the effort (how hard the model thinks): ${esc(S.effortHint)}. Empty is ${esc(S.harnessName)}'s default.` : ''}</p>
       </section>
       <details class="set adv"><summary><h3>Advanced</h3></summary>
         <div class="set-card">

@@ -35,15 +35,17 @@ export const HARNESSES = {
     // permissions are the person's own opencode setup.
     args: [],
     env: {},
-    // The effort is the model's variant, after a #: anthropic/claude-opus-5-5#high.
-    // It needs a model: without one there is nothing to put it on.
-    modelArgs: (m, effort) => (m ? ['--model', effort ? `${m}#${effort}` : m] : []),
+    // The model only, as provider/model (opencode 1). A model it does not know
+    // is skipped without a word, and the agent gets the model last used by any
+    // opencode: so nothing is added to it, not even an effort (model#high).
+    modelArgs: (m) => (m ? ['--model', m] : []),
     grades: { simple: 'anthropic/claude-haiku-5-5', classic: 'anthropic/claude-sonnet-5-5', exquisite: 'anthropic/claude-opus-5-5' },
     models: ['anthropic/claude-opus-5-5', 'anthropic/claude-sonnet-5-5', 'anthropic/claude-haiku-5-5'],
     modelHint: 'provider/model, as opencode names it (opencode models lists them)',
-    // The variants a model has depend on the model: these are the common ones.
-    efforts: ['low', 'medium', 'high', 'max'],
-    effortHint: "the model's variant: low, medium, high or max, as the model has them",
+    // No effort: opencode 1's full-screen command takes no variant (model#high
+    // is for opencode run), and a model with one is not a model it knows.
+    efforts: [],
+    effortHint: '',
     // A provider's limit shows as an error in the session.
     usageLimit: /rate limit|usage limit|quota exceeded|too many requests|\b429\b/i,
     // The brief is sent as the first message, not read from a file: the file

@@ -209,7 +209,8 @@ export class Kitchen {
   hOf(holder) { return harness(holder?.harness || 'claude', this.cfg.harnesses); }
   grades() { return { ...this.h.grades, ...this.cfg.grades[this.h.id] }; }
   // How hard each grade's model (and the chef's) thinks; none set is the harness's default.
-  efforts() { return { ...this.cfg.efforts?.[this.h.id] }; }
+  // A coding agent that takes no effort (opencode) has none.
+  efforts() { return this.h.efforts.length ? { ...this.cfg.efforts?.[this.h.id] } : {}; }
   say(holder, text) { return H.prompt(holder.name, text, this.hOf(holder)); }
   tasks(station) { return this.s.tasks.filter((t) => t.station === station); }
 
@@ -648,6 +649,7 @@ export class Kitchen {
     const h = this.h;
     let ws;
     const p = (async () => {
+      const model = this.cfg.models[h.id]?.[id], effort = this.efforts()[id];
       ws = await H.createWorkspace({ cwd: this.cfg.repo, label: m.label, env: agentEnv({ ...h.env, LPF_ROLE: id, ...(this.cfg.vault ? { LPF_VAULT: this.cfg.vault } : {}) }) });
       const name = `lpf-${id}-${Date.now().toString(36)}`;
       this.s.crew[id] = { name, workspace: ws.workspace, pane: ws.pane, harness: h.id, status: 'starting', startedAt: now() };
@@ -657,7 +659,7 @@ export class Kitchen {
       const { text, hash } = this.crewBrief(id);
       this.s.crew[id].brief = hash;
       fs.writeFileSync(brief, text);
-      await H.startAgent({ name, pane: ws.pane, h, wait: this.cfg.startDelay ?? 10, args: startArgs(h, this.cfg.models[h.id]?.[id], this.efforts()[id]), firstPrompt: h.briefInline ? text : `Read ${brief} and follow it.` });
+      await H.startAgent({ name, pane: ws.pane, h, wait: this.cfg.startDelay ?? 10, args: startArgs(h, model, effort), firstPrompt: h.briefInline ? text : `Read ${brief} and follow it.` });
       this.s.crew[id].status = 'working';
       this.store.save();
       return this.s.crew[id];
