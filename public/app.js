@@ -84,6 +84,20 @@ addEventListener('wheel', (e) => { if (e.ctrlKey) noZoom(e); }, { capture: true,
 for (const g of ['gesturestart', 'gesturechange']) addEventListener(g, noZoom, { capture: true, passive: false });
 addEventListener('keydown', (e) => { if ((MAC ? e.metaKey : e.ctrlKey) && !e.altKey && ['+', '=', '-', '_'].includes(e.key)) noZoom(e); }, true);
 
+// Installed on a computer, the board's window is never smaller than the phone's
+// layout needs: made smaller, it grows back. A manifest cannot say a minimum size.
+// In a browser's tab, the size is the browser's. As a resize starts, Chrome may still
+// give the window's old outer size (resizeBy adds to it too): so the page's own size
+// is measured, and the window's frame (its title bar) is added, as it was at load.
+const MIN_PAGE = { width: 400, height: 450 };
+const frame = { width: outerWidth - innerWidth, height: outerHeight - innerHeight };
+function keepMinSize() {
+  if (!isApp() || (innerWidth >= MIN_PAGE.width && innerHeight >= MIN_PAGE.height)) return;
+  resizeTo(Math.max(innerWidth, MIN_PAGE.width) + frame.width, Math.max(innerHeight, MIN_PAGE.height) + frame.height);
+}
+addEventListener('resize', () => setTimeout(keepMinSize)); // Chrome ignores a resize asked for in the middle of one
+keepMinSize();
+
 async function post(path, body) {
   const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-lpf': '1' }, body: JSON.stringify(body || {}) })
     .catch((e) => { toast('The kitchen does not answer: nothing was sent. Try again in a moment.'); throw e; });
